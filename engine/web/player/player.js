@@ -4,7 +4,7 @@
   const gl = canvas.getContext("webgl2", { antialias: false });
   const cam = { yaw: 0, pitch: 0, fov: 70 * PNC.DEG };
   let pano, pack, game, here = null, moving = false, queued = false;
-  let state = {}, started = 0, mouse = null, hovered = null;
+  let state = {}, started = 0, mouse = null, hovered = null, playing = false;
   const images = new Map(); // render key -> Promise of its bitmap, for this node and its neighbours
 
   function draw() {
@@ -58,6 +58,7 @@
     }
     hover();
     draw();
+    save();
     // Keep this node's renders, so things change at once, and the ones next door as they look now
     const next = node.zones.flatMap((z) => z.actions.map((a) => a.go)).filter(Boolean);
     const keep = new Set([...Object.values(node.images), ...next.map((k) => imageOf(game.nodes[k]))]);
@@ -83,8 +84,27 @@
     const a = PNC.outcome(zone, state);
     state = PNC.apply(a.set, state, game.variables);
     if (a.win) return win();
+    save();
     if (a.go) enter(a.go, PNC.arrivalYaw(game.nodes[here].position, game.nodes[a.go].position, cam.yaw), 0).catch(fail);
     else enter(here).catch(fail); // a variable may have changed what this node looks like
+  }
+
+  // ----- saved progress, kept in this browser for each game title
+  const saveKey = () => "pnc-progress:" + game.title;
+  function save() {
+    if (!playing || here === null) return;
+    try {
+      localStorage.setItem(saveKey(), JSON.stringify({ node: here, yaw: cam.yaw, pitch: cam.pitch, state, elapsed: Date.now() - started }));
+    } catch (e) { /* storage may be switched off; the game still plays */ }
+  }
+  function forget() { try { localStorage.removeItem(saveKey()); } catch (e) { /* as above */ } }
+  // The saved game, if there is one that still fits this version of the game
+  function saved() {
+    let p;
+    try { p = JSON.parse(localStorage.getItem(saveKey())); } catch (e) { return null; }
+    if (!p || !game.nodes[p.node] || !p.state || typeof p.elapsed !== "number") return null;
+    if (!game.variables.every((v) => PNC.valid(v, p.state[v.id]))) return null;
+    return p;
   }
 
   function clock(ms) {
@@ -93,25 +113,37 @@
   }
   function win() {
     const time = Date.now() - started, score = $("score");
+    playing = false;
+    forget();
     score.replaceChildren();
     const line = (name, value) => score.append(Object.assign(document.createElement("dt"), { textContent: name }), Object.assign(document.createElement("dd"), { textContent: value }));
     line("Time", clock(time));
     for (const v of game.variables) if (v.score) line(v.name, PNC.showValue(v, state[v.id]));
     $("title").textContent = game.ending || "The end";
     $("message").textContent = "";
-    $("begin").hidden = true;
+    $("begin").hidden = $("resume").hidden = true;
     score.hidden = false;
     $("again").hidden = false;
     $("cover").hidden = false;
     hover();
     $("again").focus();
   }
-  async function begin() {
-    state = PNC.initialState(game.variables);
-    await enter(game.start.node, game.start.yaw, game.start.pitch);
+  // Start over, or carry on from saved progress
+  async function begin(progress) {
+    playing = false;
+    if (progress) {
+      state = progress.state;
+      await enter(progress.node, progress.yaw, progress.pitch);
+    } else {
+      forget();
+      state = PNC.initialState(game.variables);
+      await enter(game.start.node, game.start.yaw, game.start.pitch);
+    }
     $("cover").hidden = true;
-    $("score").hidden = $("again").hidden = true;
-    started = Date.now();
+    $("score").hidden = $("again").hidden = $("resume").hidden = true;
+    started = Date.now() - (progress ? progress.elapsed : 0);
+    playing = true;
+    save();
     hover();
   }
 
@@ -119,7 +151,8 @@
     $("cover").hidden = false;
     $("title").textContent = "This game could not be opened";
     $("message").textContent = e.message;
-    $("begin").hidden = $("again").hidden = $("score").hidden = true;
+    $("begin").hidden = $("resume").hidden = $("again").hidden = $("score").hidden = true;
+    playing = false;
     $("open").hidden = false;
   }
 
@@ -141,14 +174,20 @@
       if (game.format !== 3) throw new Error("This game needs a different version of the player.");
       images.clear();
       here = null;
+      playing = false;
+      const progress = saved();
       document.title = $("title").textContent = game.title;
-      $("message").textContent = "Drag to look around. Click to move.";
+      $("message").textContent = progress ? `You have a game in progress (${clock(progress.elapsed)} so far).` : "Drag to look around. Click to move.";
       $("open").hidden = $("again").hidden = $("score").hidden = true;
       $("begin").hidden = false;
-      $("begin").focus();
+      $("begin").textContent = progress ? "Start over" : "Begin";
+      $("resume").hidden = !progress;
+      $("resume").onclick = () => begin(progress).catch(fail);
+      (progress ? $("resume") : $("begin")).focus();
       cam.fov = 70 * PNC.DEG;
-      state = PNC.initialState(game.variables);
-      await enter(game.start.node, game.start.yaw, game.start.pitch);
+      state = progress ? progress.state : PNC.initialState(game.variables);
+      if (progress) await enter(progress.node, progress.yaw, progress.pitch);
+      else await enter(game.start.node, game.start.yaw, game.start.pitch);
     } catch (e) { fail(e); }
   }
 
@@ -173,7 +212,13 @@
     click,
   });
   window.addEventListener("resize", () => pano && draw());
-  $("begin").addEventListener("click", () => begin().catch(fail));
+  $("begin").addEventListener("click", () => {
+    if ($("begin").textContent === "Start over" && !confirm("Start over? Your progress in this game will be lost.")) return;
+    begin().catch(fail);
+  });
+  // remember which way the player was facing when they leave
+  window.addEventListener("pagehide", save);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
   $("again").addEventListener("click", () => begin().catch(fail));
   $("file").addEventListener("change", (e) => e.target.files[0] && open(e.target.files[0]));
   window.addEventListener("dragover", (e) => e.preventDefault());

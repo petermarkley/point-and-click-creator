@@ -388,6 +388,96 @@
     return out;
   }
 
+  // ---------- game checks ----------
+  // Explores every situation the player can reach: a node plus the values of all variables.
+  // Results: [{level: "problem" | "note", text, node?, zone?, state?}], shown in the Logic panel.
+  let checks = null;
+  const CHECK_LIMIT = 200000;
+  function checkGame() {
+    const out = [], vars = project.variables, problem = (text, at) => out.push({ level: "problem", text, ...at }), note = (text, at) => out.push({ level: "note", text, ...at });
+    const start = project.start && nodeById(project.start.node);
+    if (!start) { problem("The game has no start node."); return { results: out, situations: 0, complete: true }; }
+    const key = (id, s) => id + "|" + vars.map((v) => JSON.stringify(s[v.id])).join(",");
+    const seen = new Map(), queue = [], happened = new Set(), wins = [];
+    const visit = (node, state, from) => {
+      const k = key(node.id, state);
+      if (!seen.has(k)) { seen.set(k, { node, state, next: [], back: [] }); queue.push(k); }
+      if (from) { seen.get(from).next.push(k); seen.get(k).back.push(from); }
+    };
+    visit(start, PNC.initialState(vars));
+    let complete = true;
+    for (let i = 0; i < queue.length; i++) {
+      if (seen.size > CHECK_LIMIT) { complete = false; break; }
+      const k = queue[i], { node, state } = seen.get(k);
+      for (const z of node.zones) {
+        const a = PNC.outcome(z, state);
+        if (!a) continue;
+        happened.add(a);
+        const after = PNC.apply(a.set, state, vars);
+        if (a.win) { wins.push(k); continue; }
+        const to = a.go ? nodeById(a.go) : node;
+        if (to) visit(to, after, k);
+      }
+    }
+    // Situations from which winning is still possible: walk back from the winning ones
+    const canWin = new Set(wins), back = [...wins];
+    while (back.length) for (const b of seen.get(back.pop()).back) if (!canWin.has(b)) { canWin.add(b); back.push(b); }
+
+    const describe = (s) => vars.map((v) => `${v.name} ${v.type === "bool" ? String(s[v.id]) : PNC.showValue(v, s[v.id])}`).join(", ");
+    const anyWin = project.nodes.some((n) => n.zones.some((z) => z.actions.some((a) => a.win)));
+    if (!anyWin) problem("No zone wins the game yet. Give one an outcome that wins.");
+    else if (!wins.length && complete) problem("The player can never win: no winning outcome can be reached.");
+    else {
+      // only after a full search: situations at the edge of a partial one may just not be explored yet
+      const stuck = complete ? [...seen].filter(([k]) => !canWin.has(k)).map(([, v]) => v) : [];
+      if (stuck.length) {
+        const s = stuck[0];
+        problem(`The player can get stuck: in ${stuck.length} of ${seen.size} situations they can no longer win. For example at ${s.node.name}` + (vars.length ? ` with ${describe(s.state)}.` : "."),
+          { node: s.node.id, state: s.state });
+      }
+    }
+    if (complete) {
+      const reached = new Set([...seen.values()].map((v) => v.node.id));
+      for (const n of project.nodes) if (!reached.has(n.id)) problem(`${n.name} can never be reached.`, { node: n.id });
+      for (const n of project.nodes) {
+        if (!reached.has(n.id)) continue;
+        for (const z of zonesOf(n)) {
+          if (!z.does) continue;
+          const used = z.zone.actions.filter((a) => happened.has(a));
+          if (!used.length) problem(`${n.name}: "${z.name}" can never be clicked.`, { node: n.id, zone: z.id });
+          else if (z.zone.actions.length > 1) z.zone.actions.forEach((a, i) => {
+            if (!happened.has(a)) note(`${n.name}: outcome ${i + 1} of "${z.name}" never happens.`, { node: n.id, zone: z.id });
+          });
+        }
+      }
+    } else note(`Stopped after ${CHECK_LIMIT.toLocaleString()} situations, so unreachable nodes and zones are not listed. Narrower number ranges make the game quicker to check.`);
+    for (const v of vars) if (!project.nodes.some((n) => n.zones.some((z) => z.actions.some((a) => a.set.some((c) => c.v === v.id)))))
+      note(`Nothing changes "${v.name}", so it always stays ${v.type === "bool" ? String(v.initial) : PNC.showValue(v, v.initial)}.`);
+    for (const r of project.rules) if (!r.objects.length && !r.collections.length) note(`Rule "${r.name}" has no objects.`);
+    for (const n of project.nodes) for (const z of zonesOf(n)) if (!z.does) note(`${n.name}: "${z.name}" does nothing, so it is left out of the game.`, { node: n.id, zone: z.id });
+    return { results: out, situations: seen.size, complete };
+  }
+  // Go and look at what a check result is about
+  function showCheck(r) {
+    if (r.state) testState = { ...r.state };
+    selected = r.node;
+    if (view !== "node") setView("node"); else { resetZoneTools(); showPano(); }
+    closeLogic();
+    if (r.zone) selectZone(r.zone, true); else refresh();
+  }
+  function checksSection() {
+    const out = [el("h3", { textContent: "Checks" }),
+      el("p", { textContent: "Plays through every situation the player can reach, looking for ways to get stuck and for parts of the game nobody can get to." }),
+      el("div", { className: "buttons" }, button(checks ? "Check again" : "Check the game", () => { checks = checkGame(); refresh(); }))];
+    if (!checks) return out;
+    const problems = checks.results.filter((r) => r.level === "problem").length;
+    out.push(el("p", { className: problems ? "bad" : "good", textContent: (problems ? `${problems} problem${problems > 1 ? "s" : ""}` : "No problems")
+      + ` in ${checks.situations.toLocaleString()} situation${checks.situations === 1 ? "" : "s"}.` }));
+    for (const r of checks.results) out.push(el("div", { className: "check " + r.level },
+      el("span", { textContent: r.text }), r.node && button("Show", () => showCheck(r), { title: r.state ? "Go there with these variable values as the test state" : "Go there" })));
+    return out;
+  }
+
   // ---------- packaging ----------
   const build = guard(async () => {
     const tab = window.open("", "pnc-player"); // must open during the click or it counts as a pop-up
@@ -413,7 +503,10 @@
         format: 3, title: project.title, ending: project.ending, start: project.start, variables: project.variables,
         rules: Object.fromEntries(project.rules.map((r) => [r.id, r.when])), nodes,
       });
-      toast(`Built ${out.game} (${(out.bytes / 1e6).toFixed(1)} MB)` + (drafts ? `, using draft images for ${drafts} of ${total} renders.` : "."));
+      checks = checkGame();
+      const problems = checks.results.filter((r) => r.level === "problem").length;
+      toast(`Built ${out.game} (${(out.bytes / 1e6).toFixed(1)} MB)` + (drafts ? `, using draft images for ${drafts} of ${total} renders.` : ".")
+        + (problems ? ` The checks found ${problems} problem${problems > 1 ? "s" : ""}: see Logic.` : ""));
       if (tab) tab.location.href = "/dist/player.html?game=" + encodeURIComponent(out.game);
     } catch (e) {
       if (tab) tab.close();
@@ -859,6 +952,7 @@
     out.push(el("h3", { textContent: "Ending" }),
       textField("Title", project.ending, (v) => { project.ending = v; }),
       el("p", { textContent: "When the player wins they see this, their time, and the variables marked for the score page." }));
+    out.push(...checksSection());
     return out;
   }
   function varPanel(v) {
@@ -1066,6 +1160,18 @@
         todo && each ? el("p", { textContent: `${todo} to render: about ${Math.max(1, Math.round(todo * each))} min, going by earlier renders.` }) : null);
     }
     out.push(el("p", { textContent: "Width is in pixels for the full 360 degrees. Height is half of that." }));
+    const st = status.storage;
+    if (st) {
+      const mb = (b) => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + " MB";
+      out.push(el("p", { textContent: `Renders take ${mb(st.bytes)}.` + (st.unused ? ` ${st.unused} of them (${mb(st.unusedBytes)}) are no longer used by any node.` : "") }));
+      if (st.unused) out.push(el("div", { className: "buttons" }, button("Delete unused renders", guard(async () => {
+        if (!confirm(`Delete ${st.unused} unused render${st.unused > 1 ? "s" : ""}? They are left over from earlier versions of the scene, node positions, quality settings or visibility rules. If you go back to one of those, it has to be rendered again.`)) return;
+        await flush();
+        const r = await api("cleanup", {});
+        toast(`Deleted ${r.removed} render${r.removed === 1 ? "" : "s"} (${mb(r.bytes)}).`);
+        await loadStatus();
+      }), { disabled: busy })));
+    }
     return out;
   }
 

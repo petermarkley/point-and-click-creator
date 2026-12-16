@@ -10,6 +10,7 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -165,9 +166,42 @@ class Game:
             info["scene"] = self.scene_name(project)
             info["sceneReady"] = os.path.exists(os.path.join(self.cache, info["scene"]))
             info["renders"] = self.render_status(project)
+            info["storage"] = self.storage(project)
         except UserError as e:
             info["problem"] = str(e)
         return info
+
+    # ---- render folders ----
+    def unused(self, project):
+        """Render folders that no node needs now, at either quality: {name: bytes}. They are left over
+        from earlier versions of the .blend, node positions, quality settings or visibility rules."""
+        wanted = {self.render_key(project, n, q, v) for n in project["nodes"] for v in views(n) for q in QUALITIES}
+        out = {}
+        for entry in os.scandir(self.renders):
+            if entry.is_dir() and entry.name not in wanted:
+                out[entry.name] = sum(f.stat().st_size for f in os.scandir(entry.path) if f.is_file())
+        return out
+
+    def storage(self, project):
+        total = sum(f.stat().st_size for d in os.scandir(self.renders) if d.is_dir()
+                    for f in os.scandir(d.path) if f.is_file())
+        unused = self.unused(project)
+        return {"bytes": total, "unused": len(unused), "unusedBytes": sum(unused.values())}
+
+    def cleanup(self):
+        """Delete unused render folders and old scene previews."""
+        with self.lock:
+            if self.job["state"] == "running":
+                raise UserError("Wait for Blender to finish first.", 409)
+            project = self.load()
+            unused = self.unused(project)
+            for name in unused:
+                shutil.rmtree(os.path.join(self.renders, name), ignore_errors=True)
+            current = self.scene_name(project)
+            for entry in os.scandir(self.cache):
+                if entry.name.startswith("scene-") and entry.name != current:
+                    os.remove(entry.path)
+            return {"removed": len(unused), "bytes": sum(unused.values())}
 
     # ---- Blender jobs, one at a time ----
     def start_job(self, kind, project, script, arg):
@@ -369,6 +403,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, g.cancel())
         elif path == "/api/build":
             self.reply(200, g.build(body))
+        elif path == "/api/cleanup":
+            self.reply(200, g.cleanup())
         else:
             raise UserError("Not found", 404)
 

@@ -59,3 +59,8 @@ button.remove { padding: 2px 8px; flex: none; }
 .outcome .buttons { margin: 4px 0 0; }
 label.check { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .row input.name { padding: 3px 7px; }
+#panel p.good { color: var(--good); }
+.check { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+.check span { flex: 1; color: var(--dim); }
+.check.problem span { color: var(--bad); }
+.check button { flex: none; padding: 1px 8px; }

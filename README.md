@@ -51,8 +51,9 @@ Open **Logic** in the top bar.
   Tick **Show on the score page** for the ones the player should see at the end.
 - **Visibility rules** show objects only while a condition holds, for example
   "Cup is shown when Has cup is false". Click **Pick objects**, then click objects in the node view.
-  A rule can also name a whole Blender collection. Make sure to pick every part of a thing:
-  a glass and the water in it are separate objects.
+  While picking, objects already in the rule drop out of the view, so you can reach things behind
+  or inside them. You can also type a name under **Add by name**, or name a whole Blender collection.
+  Make sure to pick every part of a thing: a glass and the water in it are separate objects.
 - **Renders:** a node that can see a rule's objects gets one render for each way the rules can turn out,
   and the render buttons count them all. Glass does not block the view. Under **Visibility rules here**
   on a node you can override this: for shadows or reflections, or to ignore a small distant change.
@@ -62,6 +63,10 @@ Open **Logic** in the top bar.
 - **Test state** (in the node view) sets the variables used to show the node and its zones.
   Double-click a zone to click it as the player would.
 - **Ending:** the title shown when the player wins, above their time and score.
+- **Checks** (at the bottom of Logic) play through every situation the player can reach: each node with
+  each combination of variable values. They report a game nobody can win, places where the player can
+  get stuck, nodes nobody can reach, zones nobody can click and outcomes that never happen. **Show**
+  takes you there with the variables set as in that situation. Building runs the checks too.
 
 ## Deliver a game
 
@@ -69,6 +74,9 @@ Open **Logic** in the top bar.
 
 - `my_game.game`: the whole game. It is a plain zip of `game.json` and images.
 - `player.html`: the player. The same file plays any game.
+
+The player saves progress in the browser as it goes, for each game title, and offers to continue
+next time. Winning clears it.
 
 Players can open `player.html` from disk and choose the `.game` file. On a website, put both
 in one folder and link to `player.html?game=my_game.game`.
@@ -78,7 +86,7 @@ in one folder and link to `player.html?game=my_game.game`.
 | | |
 |---|---|
 | `project.json` | Your work: nodes, connections, settings. Back this up with the `.blend`. |
-| `renders/` | Finished equirectangular panoramas, in folders named by a hash of everything that affects them. Safe to delete, slow to remake. |
+| `renders/` | Finished equirectangular panoramas, in folders named by a hash of everything that affects them. Safe to delete, slow to remake. **Delete unused renders** in the project panel removes the ones no node needs any more. |
 | `cache/` | Preview mesh and the last Blender log. Safe to delete. |
 | `dist/` | The built game. |
 
