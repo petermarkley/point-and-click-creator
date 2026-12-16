@@ -1,0 +1,35 @@
+[
+    {
+        "file": "default_assets/sfx/ready/footstep-concrete.wav",
+        "display-title": "Footstep - Concrete",
+        "download-url": "https://freesound.org/people/Yoyodaman234/sounds/166507/",
+        "edited": true,
+        "license": "CC0",
+        "license-url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "author": "Yoyodaman234",
+        "src-title": "concrete footstep 3",
+        "attribution-text": null
+    },
+    {
+        "file": "default_assets/sfx/ready/footstep-grass.wav",
+        "display-title": "Footstep - Grass",
+        "download-url": "https://freesound.org/people/Fission9/sounds/521587/",
+        "edited": true,
+        "license": "CC0",
+        "license-url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "author": "Fission9",
+        "src-title": "Hiking Boot Footsteps on Grass",
+        "attribution-text": null
+    },
+    {
+        "file": "default_assets/sfx/ready/fanfare.wav",
+        "display-title": "Fanfare",
+        "download-url": "https://freesound.org/people/TaranP/sounds/361684/",
+        "edited": true,
+        "license": "CC0",
+        "license-url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "author": "TaranP",
+        "src-title": "horncall_strauss1_Eflatmajor.wav",
+        "attribution-text": null
+    }
+]
