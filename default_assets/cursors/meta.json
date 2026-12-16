@@ -8,6 +8,7 @@
         "license-url": null,
         "author": "Peter Markley",
         "src-title": "Footprints icon",
-        "attribution-text": null
+        "attribution-text": null,
+        "attribute": false
     }
 ]

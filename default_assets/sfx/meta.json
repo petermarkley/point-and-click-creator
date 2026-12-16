@@ -8,7 +8,8 @@
         "license-url": "https://creativecommons.org/publicdomain/zero/1.0/",
         "author": "Yoyodaman234",
         "src-title": "concrete footstep 3",
-        "attribution-text": null
+        "attribution-text": null,
+        "attribute": false
     },
     {
         "file": "default_assets/sfx/ready/footstep-grass.wav",
@@ -19,7 +20,8 @@
         "license-url": "https://creativecommons.org/publicdomain/zero/1.0/",
         "author": "Fission9",
         "src-title": "Hiking Boot Footsteps on Grass",
-        "attribution-text": null
+        "attribution-text": null,
+        "attribute": false
     },
     {
         "file": "default_assets/sfx/ready/fanfare.wav",
@@ -30,6 +32,7 @@
         "license-url": "https://creativecommons.org/publicdomain/zero/1.0/",
         "author": "TaranP",
         "src-title": "horncall_strauss1_Eflatmajor.wav",
-        "attribution-text": null
+        "attribution-text": null,
+        "attribute": false
     }
 ]
