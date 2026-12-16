@@ -22,7 +22,7 @@ from urllib.parse import unquote, urlsplit
 ENGINE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ENGINE, "web")
 RENDER_VERSION = 3  # bump when render_job.py changes what an image looks like
-EXPORT_VERSION = 2
+EXPORT_VERSION = 3
 QUALITIES = ("draft", "final")
 
 
@@ -76,12 +76,12 @@ class Game:
         blends = self.blends()
         name = re.sub(r"^game-\d+-", "", os.path.basename(self.dir))
         self.store({
-            "format": 2, "rev": 0,
+            "format": 3, "rev": 0,
             "title": name.replace("_", " ").replace("-", " ").title(),
             "blend": blends[0] if blends else "",
             "defaultEye": 1.6,
             "quality": {"draft": {"width": 2048, "samples": 8}, "final": {"width": 4096, "samples": 32}},
-            "start": None, "nodes": [],
+            "start": None, "nodes": [], "variables": [], "rules": [], "ending": "The end",
         })
 
     def load(self):
@@ -91,6 +91,11 @@ class Game:
             for q in project["quality"].values():
                 q["width"] = 4 * q.pop("faceSize")
             project["format"] = 2
+        if project["format"] == 2:  # a zone used to have one action, and there was no game logic
+            for node in project["nodes"]:
+                for z in node["zones"]:
+                    z["actions"] = [{"when": [], "set": [], "go": z.pop("action", {}).get("go")}]
+            project.update(format=3, variables=[], rules=[], ending="The end")
         return project
 
     def store(self, project):
@@ -128,23 +133,29 @@ class Game:
     def scene_name(self, project):
         return "scene-%s-%d.bin" % (self.blend_hash(project)[:12], EXPORT_VERSION)
 
-    def render_key(self, project, node, quality):
+    def render_key(self, project, node, quality, view):
         q = project["quality"][quality]
         recipe = [RENDER_VERSION, self.blend_hash(project), [round(float(v), 4) for v in position(node)],
-                  q["width"], q["samples"], []]
+                  q["width"], q["samples"], sorted(view["hidden"])]
+        if view["collections"]:
+            recipe.append(sorted(view["collections"]))
         return hashlib.sha1(json.dumps(recipe).encode()).hexdigest()[:16]
 
     def render_status(self, project):
+        """Node id -> one entry per view the node needs: {bits, label, draft, final}."""
         out = {}
         for node in project["nodes"]:
-            out[node["id"]] = {}
-            for q in QUALITIES:
-                key = self.render_key(project, node, q)
-                try:
-                    with open(os.path.join(self.renders, key, "meta.json")) as f:
-                        out[node["id"]][q] = {"key": key, "seconds": json.load(f)["seconds"]}
-                except (OSError, ValueError, KeyError):
-                    out[node["id"]][q] = None
+            out[node["id"]] = []
+            for view in views(node):
+                entry = {"bits": view["bits"], "label": view["label"]}
+                for q in QUALITIES:
+                    key = self.render_key(project, node, q, view)
+                    try:
+                        with open(os.path.join(self.renders, key, "meta.json")) as f:
+                            entry[q] = {"key": key, "seconds": json.load(f)["seconds"]}
+                    except (OSError, ValueError, KeyError):
+                        entry[q] = None
+                out[node["id"]].append(entry)
         return out
 
     def status(self):
@@ -213,10 +224,15 @@ class Game:
         project = self.load()
         ready, items, seen = self.render_status(project), [], set()
         for node in project["nodes"]:
-            key = self.render_key(project, node, quality)
-            if (ids is None or node["id"] in ids) and not ready[node["id"]][quality] and key not in seen:
-                seen.add(key)
-                items.append({"key": key, "label": node["name"], "position": position(node), "hidden": []})
+            if ids is not None and node["id"] not in ids:
+                continue
+            for view, done in zip(views(node), ready[node["id"]]):
+                key = self.render_key(project, node, quality, view)
+                if not done[quality] and key not in seen:
+                    seen.add(key)
+                    items.append({"key": key, "label": node["name"] + (", " + view["label"] if view["label"] else ""),
+                                  "position": position(node), "hidden": view["hidden"],
+                                  "hiddenCollections": view["collections"]})
         if not items:
             raise UserError("Those renders are already up to date.")
         q = project["quality"][quality]
@@ -229,8 +245,8 @@ class Game:
 
     # ---- packaging ----
     def build(self, game):
-        """game is compiled by the editor; nodes refer to renders by key."""
-        keys = sorted({n["images"] for n in game["nodes"].values()})
+        """game is compiled by the editor; nodes refer to renders by key, one per view."""
+        keys = sorted({k for n in game["nodes"].values() for k in n["images"].values()})
         for key in keys:
             if not re.fullmatch(r"[0-9a-f]{16}", key) or not os.path.exists(os.path.join(self.renders, key, "meta.json")):
                 raise UserError("A render is missing. Render all nodes and build again.")
@@ -243,6 +259,13 @@ class Game:
         os.replace(path + ".partial", path)
         write_atomic(os.path.join(self.dist, "player.html"), standalone_player())
         return {"game": slug + ".game", "bytes": os.path.getsize(path), "folder": self.dist}
+
+
+def views(node):
+    """The renders a node needs: the editor plans them from the game's visibility rules.
+    Each is {bits, label, hidden: [object names], collections: [collection names]}."""
+    planned = (node.get("plan") or {}).get("views")
+    return planned or [{"bits": "", "label": "", "hidden": [], "collections": []}]
 
 
 def position(node):

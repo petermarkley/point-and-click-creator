@@ -12,6 +12,9 @@
       const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, len)));
       this.gl = gl;
       this.objects = head.objects;
+      // Collections each object is in, counting collections inside collections (newer previews only)
+      for (const o of this.objects) o.in = o.in || [];
+      this.collections = head.collections || [];
       this.materials = head.materials.map((m) => [...m.color.map(srgb), m.alpha]);
       this.background = head.background.map(srgb);
       this.xyz = new Float32Array(buffer, 8 + len, head.vertexCount * 3);
@@ -73,7 +76,8 @@
       this.gl.deleteProgram(this.prog);
     }
 
-    draw(vp, origin, toward, cut) {
+    // hide(object): true to leave it out
+    draw(vp, origin, toward, cut, hide) {
       const gl = this.gl;
       gl.enable(gl.DEPTH_TEST);
       gl.useProgram(this.prog);
@@ -83,7 +87,7 @@
       gl.uniform3fv(this.loc.toward, toward);
       gl.uniform1f(this.loc.cut, cut);
       for (const o of this.objects) {
-        if (o.min[2] > cut) continue;
+        if (o.min[2] > cut || (hide && hide(o))) continue;
         for (const [start, count, mat] of o.groups) {
           gl.uniform4fv(this.loc.color, this.materials[mat]);
           gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, start * 4);
@@ -98,14 +102,14 @@
       this.draw(new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, -sz * ((lo + hi) / 2), 1]), [map.x, map.y, 0], [0, 0, 1], cut);
     }
 
-    drawFrom(eye, cam, aspect) {
+    drawFrom(eye, cam, aspect, hide) {
       const { f, r, u } = PNC.basis(cam.yaw, cam.pitch), t = 1 / Math.tan(cam.fov / 2), x = t / aspect;
       const near = 0.03, far = Math.max(100, 2 * Math.hypot(...[0, 1, 2].map((k) => this.max[k] - this.min[k])));
       const a = (far + near) / (far - near), b = (-2 * far * near) / (far - near);
       const m = [];
       for (let i = 0; i < 3; i++) m.push(r[i] * x, u[i] * t, f[i] * a, f[i]);
       m.push(0, 0, b, 0);
-      this.draw(new Float32Array(m), eye, [0, 0, 0], Infinity);
+      this.draw(new Float32Array(m), eye, [0, 0, 0], Infinity, hide);
     }
 
     // Outline of the named objects as seen from a point: their convex hull, slightly enlarged,
@@ -151,11 +155,35 @@
       return PNC.validPolygon(poly) ? poly : null;
     }
 
-    // Nearest hit along origin + t * dir with 0 < t < limit: {t, object} or null
-    raycast(o, d, limit = Infinity) {
+    // The objects a visibility rule names, directly or through their collections
+    parts(objects, collections) {
+      return this.objects.filter((o) => objects.includes(o.name) || o.in.some((c) => collections.includes(c)));
+    }
+
+    // Can any of these parts be seen from eye? Objects for which skip(object) is true do not block
+    // the view, nor do see-through materials. Checks a sample of points spread over the parts.
+    sees(eye, parts, skip) {
+      const I = this.index, V = this.xyz, tris = [];
+      for (const o of parts) tris.push([o.start, o.count / 3]);
+      const total = tris.reduce((v, t) => v + t[1], 0), n = Math.min(total, 160);
+      for (let s = 0; s < n; s++) {
+        // spread evenly over all triangles, then take that triangle's centre
+        let k = Math.floor(((s + 0.5) * total) / n), i = 0;
+        while (k >= tris[i][1]) { k -= tris[i][1]; i++; }
+        const at = tris[i][0] + 3 * k, p = [0, 1, 2].map((c) => (V[I[at] * 3 + c] + V[I[at + 1] * 3 + c] + V[I[at + 2] * 3 + c]) / 3);
+        const d = PNC.sub(p, eye), l = Math.hypot(...d);
+        if (l < 1e-6 || !this.raycast(eye, PNC.norm(d), l * 0.999, { skip, clear: true })) return true;
+      }
+      return false;
+    }
+
+    // Nearest hit along origin + t * dir with 0 < t < limit: {t, object} or null.
+    // skip(object): true to ignore it. clear: ignore see-through materials.
+    raycast(o, d, limit = Infinity, { skip, clear } = {}) {
       const V = this.xyz, I = this.index;
       let best = limit, hit = null;
       for (const ob of this.objects) {
+        if (skip && skip(ob)) continue;
         let t0 = 0, t1 = best;
         for (let k = 0; k < 3 && t0 <= t1; k++) {
           if (d[k] === 0) { if (o[k] < ob.min[k] || o[k] > ob.max[k]) t1 = -1; continue; }
@@ -164,22 +192,25 @@
           t1 = Math.min(t1, Math.max(a, b) + pad);
         }
         if (t0 > t1) continue;
-        for (let i = ob.start, end = ob.start + ob.count; i < end; i += 3) {
-          const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3;
-          const ax = V[a], ay = V[a + 1], az = V[a + 2];
-          const e1x = V[b] - ax, e1y = V[b + 1] - ay, e1z = V[b + 2] - az;
-          const e2x = V[c] - ax, e2y = V[c + 1] - ay, e2z = V[c + 2] - az;
-          const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
-          const det = e1x * px + e1y * py + e1z * pz;
-          if (Math.abs(det) < 1e-14) continue;
-          const sx = o[0] - ax, sy = o[1] - ay, sz = o[2] - az;
-          const u = (sx * px + sy * py + sz * pz) / det;
-          if (u < 0 || u > 1) continue;
-          const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
-          const v = (d[0] * qx + d[1] * qy + d[2] * qz) / det;
-          if (v < 0 || u + v > 1) continue;
-          const t = (e2x * qx + e2y * qy + e2z * qz) / det;
-          if (t > 1e-6 && t < best) { best = t; hit = ob; }
+        for (const [start, count, mat] of ob.groups) {
+          if (clear && this.materials[mat][3] < 0.75) continue;
+          for (let i = start, end = start + count; i < end; i += 3) {
+            const a = I[i] * 3, b = I[i + 1] * 3, c = I[i + 2] * 3;
+            const ax = V[a], ay = V[a + 1], az = V[a + 2];
+            const e1x = V[b] - ax, e1y = V[b + 1] - ay, e1z = V[b + 2] - az;
+            const e2x = V[c] - ax, e2y = V[c + 1] - ay, e2z = V[c + 2] - az;
+            const px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
+            const det = e1x * px + e1y * py + e1z * pz;
+            if (Math.abs(det) < 1e-14) continue;
+            const sx = o[0] - ax, sy = o[1] - ay, sz = o[2] - az;
+            const u = (sx * px + sy * py + sz * pz) / det;
+            if (u < 0 || u > 1) continue;
+            const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
+            const v = (d[0] * qx + d[1] * qy + d[2] * qz) / det;
+            if (v < 0 || u + v > 1) continue;
+            const t = (e2x * qx + e2y * qy + e2z * qz) / det;
+            if (t > 1e-6 && t < best) { best = t; hit = ob; }
+          }
         }
       }
       return hit && { t: best, object: hit };

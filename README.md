@@ -30,8 +30,8 @@ In the node view: V select, D draw zone, T trace object, Escape to step back.
 
 ## Click zones
 
-- **Automatic zones** come from Connect and follow both nodes. Changing one by hand stops that;
-  **Make automatic** restores it.
+- **Automatic zones** come from Connect and follow both nodes. **Size (%)** makes one bigger or
+  smaller and it still follows. Changing its shape by hand stops that; **Make automatic** restores it.
 - **Draw zone**: click corners, then click the first one again or press Return.
 - **Trace object**: click an object to outline it. Shift-click adds more objects to the same zone.
   The outline goes round the outside of everything chosen and ignores anything in front of it.
@@ -39,8 +39,29 @@ In the node view: V select, D draw zone, T trace object, Escape to step back.
   Click a corner and press Delete to remove it.
 - Where zones overlap, drawn ones are in front of automatic ones. **Bring to front** and
   **Send to back** reorder the drawn ones.
-- Zones set to "Do nothing yet" are left out of the built game.
+- Zones that can never do anything are left out of the built game.
+- In the game, the zone under the mouse shows as a faint white shape.
 - If you move a node, its drawn zones are marked "node moved", because they may no longer line up.
+
+## Game logic
+
+Open **Logic** in the top bar.
+
+- **Variables** are true or false, a whole number between a lowest and highest value, or one of a list.
+  Tick **Show on the score page** for the ones the player should see at the end.
+- **Visibility rules** show objects only while a condition holds, for example
+  "Cup is shown when Has cup is false". Click **Pick objects**, then click objects in the node view.
+  A rule can also name a whole Blender collection. Make sure to pick every part of a thing:
+  a glass and the water in it are separate objects.
+- **Renders:** a node that can see a rule's objects gets one render for each way the rules can turn out,
+  and the render buttons count them all. Glass does not block the view. Under **Visibility rules here**
+  on a node you can override this: for shadows or reflections, or to ignore a small distant change.
+- **Zones** have outcomes under **When clicked**. Each outcome has conditions, changes to variables,
+  and then stays, goes to a node or wins the game. The first outcome whose conditions hold is the one
+  that happens. If none hold, the zone is off and the player cannot click it.
+- **Test state** (in the node view) sets the variables used to show the node and its zones.
+  Double-click a zone to click it as the player would.
+- **Ending:** the title shown when the player wins, above their time and score.
 
 ## Deliver a game
 

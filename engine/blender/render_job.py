@@ -2,7 +2,9 @@
 
 Run by Blender:  blender -b scene.blend -P render_job.py -- job.json
 job.json: {"out": dir, "width": px, "samples": n,
-           "items": [{"key": str, "label": str, "position": [x, y, z], "hidden": [object names]}]}
+           "items": [{"key": str, "label": str, "position": [x, y, z],
+                      "hidden": [object names], "hiddenCollections": [collection names]}]}
+Hiding a collection hides every object in it, including those in collections inside it.
 Each finished panorama becomes  out/<key>/pano.jpg + meta.json. It is twice as wide as high,
 its centre faces +Y, and +X is to the right of that.
 A folder only gets its final name once complete, so cancelling is always safe.
@@ -66,6 +68,9 @@ def main(path):
     total = len(job["items"])
     for n, item in enumerate(job["items"]):
         hidden = set(item.get("hidden", []))
+        for name in item.get("hiddenCollections", []):
+            if name in bpy.data.collections:
+                hidden.update(o.name for o in bpy.data.collections[name].all_objects)
         for o in scene.objects:
             o.hide_render = originally_hidden.get(o.name, False) or o.name in hidden
         final = os.path.join(job["out"], item["key"])

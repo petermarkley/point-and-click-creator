@@ -8,14 +8,33 @@
   let scene = null, sceneName = null, pano = null;
   let view = "map", tool = "select", source = "preview", selected = null, selectedZone = null, connectFrom = null;
   // Editing zones in the node view. sketch: corners of a zone being drawn. tracing: {names, polygon} under the mouse.
+  // zoneTool "pick" adds objects to the selected visibility rule.
   let zoneTool = "select", sketch = [], tracing = null, corner = null, nodeMouse = null;
+  // Side panel for game logic: the list, or one variable or rule
+  let logicOpen = false, selectedVar = null, selectedRule = null;
+  // Variable values used to show nodes and zones in the editor, as if playing. Not saved.
+  let testState = {};
   let cut = Infinity, pointer = null;
   const map = { x: 0, y: 0, scale: 1 };
   const cam = { yaw: 0, pitch: 0, fov: 70 * DEG };
 
   const nodeById = (id) => project.nodes.find((n) => n.id === id) || null;
+  const varById = (id) => project.variables.find((v) => v.id === id) || null;
+  const ruleById = (id) => project.rules.find((r) => r.id === id) || null;
   const current = () => nodeById(selected);
   const fmt = (v) => String(Math.round(v * 100) / 100);
+
+  // Older projects: the helper upgrades them too, but this page may be talking to an older helper
+  function migrate(p) {
+    if (p.format === 2) {
+      for (const n of p.nodes) for (const z of n.zones) {
+        z.actions = [{ when: [], set: [], go: (z.action || {}).go || null }];
+        delete z.action;
+      }
+      Object.assign(p, { format: 3, variables: [], rules: [], ending: "The end" });
+    }
+    return p;
+  }
 
   // ---------- talking to the helper ----------
   async function api(path, body) {
@@ -48,6 +67,7 @@
     if (JSON.stringify(project) !== before) { undoStack.push(before); changed(); }
   }
   function changed() {
+    updatePlans();
     if (undoStack.length > 100) undoStack.shift();
     dirty = true;
     $("saved").textContent = "Saving";
@@ -80,6 +100,7 @@
     if (!current()) { selected = null; if (view === "node") setView("map"); }
     connectFrom = null;
     if (!zoneById(selectedZone)) selectedZone = null;
+    if (!ruleById(selectedRule) && zoneTool === "pick") zoneTool = "select";
     corner = null;
     sketch = [];
     changed();
@@ -103,6 +124,7 @@
     sceneName = name;
     blocked.clear();
     if (first) fit(); else updateCut();
+    if (updatePlans()) changed();
   }
 
   // ---------- Blender jobs ----------
@@ -160,19 +182,22 @@
       selected = node.id;
     });
   }
-  const leads = (a, b) => a.zones.find((z) => z.action.go === b.id);
+  // Nodes a zone can lead to: where it points, and where its actions go
+  const goesTo = (z) => [z.shape.toward, ...z.actions.map((a) => a.go)].filter(Boolean);
+  const leads = (a, b) => a.zones.find((z) => goesTo(z).includes(b.id));
+  const does = (a) => !!(a.go || a.win || a.set.length);
   function connect(a, b) {
     if (a === b) return;
     if (leads(a, b) && leads(b, a)) return toast(`${a.name} and ${b.name} are already connected.`);
     commit(() => {
       for (const [p, q] of [[a, b], [b, a]])
-        if (!leads(p, q)) p.zones.push({ id: newId("z"), shape: { toward: q.id }, action: { go: q.id } });
+        if (!leads(p, q)) p.zones.push({ id: newId("z"), shape: { toward: q.id }, actions: [{ when: [], set: [], go: q.id }] });
     });
   }
   function disconnect(a, b) {
     commit(() => {
-      a.zones = a.zones.filter((z) => z.action.go !== b.id);
-      b.zones = b.zones.filter((z) => z.action.go !== a.id);
+      a.zones = a.zones.filter((z) => !goesTo(z).includes(b.id));
+      b.zones = b.zones.filter((z) => !goesTo(z).includes(a.id));
     });
     selectedZone = null;
   }
@@ -181,7 +206,7 @@
       project.nodes = project.nodes.filter((n) => n !== node);
       for (const n of project.nodes) {
         n.zones = n.zones.filter((z) => z.shape.toward !== node.id);
-        for (const z of n.zones) if (z.action.go === node.id) z.action.go = null; // keep hand-drawn outlines
+        for (const z of n.zones) for (const a of z.actions) if (a.go === node.id) a.go = null; // keep hand-drawn outlines
       }
       if (project.start && project.start.node === node.id)
         project.start = project.nodes.length ? { node: project.nodes[0].id, yaw: 0, pitch: 0 } : null;
@@ -191,20 +216,21 @@
     refresh();
   }
 
-  // A zone is {id, name?, shape, action: {go: node id or null}}. shape is one of
-  //   {toward: node id}                      outline worked out from the two nodes, so it follows them
+  // A zone is {id, name?, shape, actions: [action]} (actions are described in logic.js). shape is one of
+  //   {toward: node id, size?}               outline worked out from the two nodes, so it follows them
   //   {polygon: [directions], eye, traced?}  drawn or traced; eye is where the node stood at the time
-  // An automatic zone always leads to the node it points toward.
   const zoneById = (id) => (current() && current().zones.find((z) => z.id === id)) || null;
 
   // Zones with their outlines worked out, front to back. Drawn ones are in front, latest first.
   // Among automatic ones the nearest destination wins.
+  // go: where clicking it now leads, given the test state. on: whether it reacts to clicks now.
   function zonesOf(node) {
-    const here = PNC.position(node);
+    const here = PNC.position(node), state = testValues();
     const list = node.zones.map((z) => {
-      const to = z.action.go ? nodeById(z.action.go) : null;
-      return { zone: z, id: z.id, go: z.action.go, to, name: z.name || (to ? "To " + to.name : "New zone"),
-        auto: !!z.shape.toward, polygon: z.shape.toward ? PNC.towardPolygon(node, to) : z.shape.polygon,
+      const to = nodeById(goesTo(z)[0]), now = PNC.outcome(z, state);
+      return { zone: z, id: z.id, go: now && now.go, to, now, on: !!now, does: z.actions.some(does),
+        name: z.name || (to ? "To " + to.name : "New zone"), auto: !!z.shape.toward,
+        polygon: z.shape.toward ? PNC.towardPolygon(node, to, z.shape.size || 1) : z.shape.polygon,
         far: to ? Math.hypot(...PNC.sub(PNC.position(to), here)) : 0 };
     });
     return [...list.filter((z) => !z.auto).reverse(), ...list.filter((z) => z.auto).sort((a, b) => a.far - b.far)];
@@ -217,21 +243,12 @@
     if (traced) zone.shape.traced = traced;
   }
   function addZone(polygon, traced) {
-    const zone = { id: newId("z"), action: { go: null } };
+    const zone = { id: newId("z"), actions: [{ when: [], set: [], go: null }] };
     commit(() => { setShape(zone, polygon, traced); current().zones.push(zone); selectedZone = zone.id; });
     if (!traced) zoneTool = "select"; // after tracing, more pieces can be added with Shift-click
     sketch = [];
     tracing = corner = null;
     refresh();
-  }
-  function setDestination(zone, go) {
-    commit(() => {
-      if (zone.shape.toward) {
-        if (go) zone.shape.toward = go;
-        else setShape(zone, zonesOf(current()).find((z) => z.id === zone.id).polygon);
-      }
-      zone.action.go = go;
-    });
   }
   function removeZone(zone) {
     const node = current();
@@ -260,23 +277,134 @@
     return blocked.get(key);
   }
 
+  // ---------- game logic in the editor ----------
+  // The test state, made valid for the variables as they are now
+  function testValues() {
+    for (const v of project.variables) if (!PNC.valid(v, testState[v.id])) testState[v.id] = v.initial;
+    return testState;
+  }
+  // Objects and collections hidden at a node in a game state
+  function hiddenAt(node, state) {
+    const objects = new Set(), collections = new Set(), show = node.show || {};
+    for (const r of project.rules) {
+      const mode = show[r.id];
+      if (mode === "shown" || (mode !== "hidden" && PNC.holds(r.when, state))) continue;
+      r.objects.forEach((o) => objects.add(o));
+      r.collections.forEach((c) => collections.add(c));
+    }
+    return { objects, collections };
+  }
+  const hider = ({ objects, collections }) => (objects.size || collections.size ? (o) => objects.has(o.name) || o.in.some((c) => collections.has(c)) : null);
+
+  // Can a node see any object of a rule? Objects named by any rule do not count as blocking the view,
+  // since they may be hidden. Remembered until the node moves or the rules change.
+  const seenCache = new Map();
+  function sees(node, rule) {
+    const all = new Set(project.rules.flatMap((r) => r.objects)), allC = new Set(project.rules.flatMap((r) => r.collections));
+    const key = JSON.stringify([sceneName, PNC.position(node), rule.objects, rule.collections, [...all].sort(), [...allC].sort()]);
+    if (!seenCache.has(key)) {
+      if (seenCache.size > 20000) seenCache.clear();
+      const parts = scene.parts(rule.objects, rule.collections);
+      seenCache.set(key, parts.length > 0 && scene.sees(PNC.position(node), parts, (o) => all.has(o.name) || o.in.some((c) => allC.has(c))));
+    }
+    return seenCache.get(key);
+  }
+
+  // Which renders a node needs. Each rule is, at this node:
+  //   "vary"   seen, or marked as mattering: a render for each way it can turn out
+  //   "off"    not seen: rendered as in the .blend
+  //   "shown" / "hidden"   fixed by hand
+  // Returns {lit: [ids of varying rules], views: [{bits, label, hidden, collections}]}, bits holding
+  // 1 or 0 per varying rule for shown or hidden; or null when the node needs one ordinary render.
+  function modeAt(node, rule) {
+    const set = (node.show || {})[rule.id];
+    if (set && set !== "auto") return set;
+    if (!rule.objects.length && !rule.collections.length) return "off";
+    if (!scene) return node.plan && node.plan.lit.includes(rule.id) ? "vary" : "off"; // keep the last answer
+    return sees(node, rule) ? "vary" : "off";
+  }
+  function planNode(node) {
+    const vary = [], fixed = [];
+    for (const r of project.rules) {
+      const m = modeAt(node, r);
+      if (m === "vary") vary.push(r); else if (m === "hidden") fixed.push(r);
+    }
+    if (!vary.length && !fixed.length) return null;
+    const patterns = new Set(), vars = [...new Set(vary.flatMap((r) => r.when.map((t) => t.v)))].map(varById).filter(Boolean);
+    const combos = vars.reduce((n, v) => n * (v.type === "int" ? v.max - v.min + 1 : v.type === "bool" ? 2 : v.values.length), 1);
+    if (combos <= 50000) {
+      // every combination of the variables involved, to find the ways the rules can turn out together
+      const walk = (i, state) => {
+        if (i === vars.length) return patterns.add(vary.map((r) => (PNC.holds(r.when, state) ? "1" : "0")).join(""));
+        for (const x of PNC.domain(vars[i])) walk(i + 1, { ...state, [vars[i].id]: x });
+      };
+      walk(0, {});
+    } else for (let k = 0; k < 2 ** vary.length; k++) patterns.add(vary.map((_, i) => ((k >> i) & 1 ? "1" : "0")).join(""));
+    const views = [...patterns].sort().reverse().map((bits) => {
+      const off = [...fixed, ...vary.filter((_, i) => bits[i] === "0")];
+      return {
+        bits, label: vary.map((r, i) => r.name + (bits[i] === "1" ? " shown" : " hidden")).join(", "),
+        hidden: [...new Set(off.flatMap((r) => r.objects))].sort(), collections: [...new Set(off.flatMap((r) => r.collections))].sort(),
+      };
+    });
+    return { lit: vary.map((r) => r.id), views };
+  }
+  // Bring every node's plan up to date. True if any changed.
+  function updatePlans() {
+    let any = false;
+    for (const n of project.nodes) {
+      const next = planNode(n);
+      if (JSON.stringify(next) === JSON.stringify(n.plan || null)) continue;
+      if (next) n.plan = next; else delete n.plan;
+      any = true;
+    }
+    return any;
+  }
+
+  // Renders a node needs, as the helper reports them: [{bits, label, draft, final}]
+  function viewsOf(node) {
+    const r = status.renders[node.id];
+    if (!r) return [];
+    return Array.isArray(r) ? r : [{ bits: "", label: "", draft: r.draft, final: r.final }]; // older helper
+  }
+  const bitsAt = (node, state) => ((node.plan && node.plan.lit) || []).map((id) => (PNC.holds(ruleById(id).when, state) ? "1" : "0")).join("");
+  const viewNow = (node) => viewsOf(node).find((v) => v.bits === bitsAt(node, testValues())) || null;
+  const missing = (node, q) => viewsOf(node).filter((v) => !v[q]).length;
+
+  // Everything that mentions a variable, for the people deciding whether to delete it
+  function usesOf(test) {
+    const out = [];
+    for (const r of project.rules) if (r.when.some(test)) out.push(`Rule "${r.name}"`);
+    for (const n of project.nodes) for (const z of zonesOf(n)) if (z.zone.actions.some((a) => a.when.some(test) || a.set.some(test))) out.push(`${n.name}: ${z.name}`);
+    return out;
+  }
+
   // ---------- packaging ----------
   const build = guard(async () => {
     const tab = window.open("", "pnc-player"); // must open during the click or it counts as a pop-up
     try {
       await flush();
       if (!project.nodes.length) throw new Error("Add at least one node first.");
-      const nodes = {}, missing = [];
-      let drafts = 0;
+      const nodes = {}, unrendered = [];
+      let drafts = 0, total = 0;
       for (const n of project.nodes) {
-        const r = status.renders[n.id] || {}, best = r.final || r.draft;
-        if (!best) { missing.push(n.name); continue; }
-        if (!r.final) drafts++;
-        nodes[n.id] = { position: PNC.position(n), images: best.key, zones: zonesOf(n).filter((z) => z.go).map((z) => ({ polygon: z.polygon, go: z.go })) };
+        const images = {};
+        for (const v of viewsOf(n)) {
+          const best = v.final || v.draft;
+          total++;
+          if (!best) unrendered.push(n.name + (v.label ? ` (${v.label})` : ""));
+          else { images[v.bits] = best.key; if (!v.final) drafts++; }
+        }
+        // zones that can never do anything are left out
+        const zones = zonesOf(n).filter((z) => z.does).map((z) => ({ polygon: z.polygon, actions: z.zone.actions }));
+        nodes[n.id] = { position: PNC.position(n), lit: (n.plan && n.plan.lit) || [], images, zones };
       }
-      if (missing.length) throw new Error(`Render these nodes first: ${missing.join(", ")}.`);
-      const out = await api("build", { format: 2, title: project.title, start: project.start, nodes });
-      toast(`Built ${out.game} (${(out.bytes / 1e6).toFixed(1)} MB)` + (drafts ? `, using draft images for ${drafts} of ${project.nodes.length} nodes.` : "."));
+      if (unrendered.length) throw new Error(`Render these first: ${unrendered.join(", ")}.`);
+      const out = await api("build", {
+        format: 3, title: project.title, ending: project.ending, start: project.start, variables: project.variables,
+        rules: Object.fromEntries(project.rules.map((r) => [r.id, r.when])), nodes,
+      });
+      toast(`Built ${out.game} (${(out.bytes / 1e6).toFixed(1)} MB)` + (drafts ? `, using draft images for ${drafts} of ${total} renders.` : "."));
       if (tab) tab.location.href = "/dist/player.html?game=" + encodeURIComponent(out.game);
     } catch (e) {
       if (tab) tab.close();
@@ -312,7 +440,7 @@
       drawGraph(w, h);
     } else if (current()) {
       if (source !== "preview" && pano.tex) pano.draw(cam, w / h);
-      else if (scene) scene.drawFrom(PNC.position(current()), cam, w / h);
+      else if (scene) scene.drawFrom(PNC.position(current()), cam, w / h, hider(hiddenAt(current(), testValues())));
       drawZones(w, h);
     }
   }
@@ -334,9 +462,8 @@
       ink.setLineDash([]);
     };
     const done = new Set();
-    for (const a of project.nodes) for (const z of a.zones) {
-      if (!z.action.go) continue;
-      const b = nodeById(z.action.go), key = [a.id, b.id].sort().join();
+    for (const a of project.nodes) for (const b of new Set(a.zones.flatMap(goesTo).map(nodeById))) {
+      const key = [a.id, b.id].sort().join();
       if (done.has(key)) continue;
       done.add(key);
       const bad = isBlocked(a, b), p = toScreen(a), q = toScreen(b), color = bad ? "#ff8a75" : "#fff";
@@ -392,9 +519,18 @@
     for (const z of [...list].reverse()) {
       const pts = PNC.projectPolygon(cam, z.polygon, w, h), on = z === chosen;
       if (pts.length < 3) continue;
-      trail(pts, true, on ? "rgba(242,182,50,.3)" : "rgba(255,255,255,.14)", on ? "#f2b632" : "#fff", z.go ? null : [6, 4]);
+      // dashed: does nothing in the test state
+      const fill = on ? "rgba(242,182,50,.3)" : z.on ? "rgba(255,255,255,.14)" : "rgba(255,255,255,.05)";
+      trail(pts, true, fill, on ? "#f2b632" : "#fff", z.on && does(z.now) ? null : [6, 4]);
+      const text = z.name + (z.on ? "" : " (off)");
       const cx = pts.reduce((v, p) => v + p[0], 0) / pts.length, top = Math.max(38, Math.min(...pts.map((p) => p[1])) - 10);
-      label(z.name, cx - ink.measureText(z.name).width / 2, top, on ? "#f2b632" : "#fff");
+      label(text, cx - ink.measureText(text).width / 2, top, on ? "#f2b632" : "#fff");
+    }
+    if (zoneTool === "pick" && ruleById(selectedRule)) {
+      for (const name of ruleById(selectedRule).objects) {
+        const p = outlineOf(name);
+        if (p) trail(PNC.projectPolygon(cam, p, w, h), true, "rgba(143,206,138,.2)", "#8fce8a");
+      }
     }
     if (chosen && zoneTool === "select") {
       for (const k of handles(chosen.polygon)) dot(k.at, k.corner ? 6 : 4, k.corner ? (k.i === corner ? "#f2b632" : "#fff") : "#c9ced3");
@@ -414,7 +550,7 @@
   // ---------- rendered panorama in the node view ----------
   let shownKey = null, wantedKey = null;
   async function showPano() {
-    const n = current(), r = n && view === "node" && source !== "preview" && status.renders[n.id] && status.renders[n.id][source];
+    const n = current(), v = n && view === "node" && source !== "preview" && viewNow(n), r = v && v[source];
     wantedKey = r ? r.key : null;
     if (wantedKey === shownKey) return redraw();
     pano.show(null);
@@ -464,6 +600,7 @@
     refresh();
   }
   function selectZone(id, look) {
+    if (id) closeLogic();
     selectedZone = id;
     corner = null;
     const z = look && zonesOf(current()).find((k) => k.id === id);
@@ -540,22 +677,98 @@
     return row;
   }
   function renderTag(node) {
-    const r = status.renders[node.id] || {};
-    return el("span", { className: "tag" + (r.final ? " final" : ""), textContent: r.final ? "final" : r.draft ? "draft" : "not rendered" });
+    const v = viewsOf(node), finals = v.filter((k) => k.final).length, any = v.filter((k) => k.final || k.draft).length;
+    const text = !v.length ? "" : finals === v.length ? "final" : any === v.length ? "draft" : any ? `${any} of ${v.length} rendered` : "not rendered";
+    return el("span", { className: "tag" + (finals === v.length && v.length ? " final" : ""), textContent: text + (v.length > 1 && any === v.length ? ` (${v.length})` : "") });
   }
 
+  // ----- conditions and changes
+  const TYPE_NAMES = { bool: "True or false", int: "Whole number", enum: "One of a list" };
+  const firstValue = (v) => (v.type === "int" ? v.initial : v.type === "enum" ? v.values[0].id : undefined);
+  const clampTo = (v, x) => (v.type === "int" ? Math.min(v.max, Math.max(v.min, x)) : x);
+  // An input for one value of a variable
+  function valueInput(v, x, set) {
+    if (v.type === "int") {
+      const i = el("input", { type: "number", step: 1, value: x, className: "value" });
+      i.onchange = () => { const n = Math.round(i.valueAsNumber); if (Number.isFinite(n)) set(n); else i.value = x; };
+      return i;
+    }
+    const opts = v.type === "bool" ? [[true, "true"], [false, "false"]] : v.values.map((k) => [k.id, k.name]);
+    const s = el("select", { className: "value", onchange: () => set(opts[+s.value][0]) }, ...opts.map(([, l], i) => el("option", { value: i, textContent: l })));
+    s.value = String(Math.max(0, opts.findIndex(([k]) => k === x)));
+    return s;
+  }
+  // Lines of the form: variable, op, value. ops is PNC.TESTS or PNC.CHANGES.
+  function linesEditor(list, ops, empty, add) {
+    const box = el("div", { className: "lines" });
+    if (!list.length) box.append(el("p", { textContent: empty }));
+    list.forEach((t, i) => {
+      const v = varById(t.v), remove = button("×", () => commit(() => list.splice(i, 1)), { className: "remove", title: "Remove" });
+      if (!v) return box.append(el("div", { className: "line" }, el("span", { textContent: "A deleted variable" }), remove));
+      const fresh = (k) => ({ v: k.id, op: ops[k.type][0][0], x: firstValue(k) });
+      const which = el("select", { onchange: () => commit(() => Object.assign(t, fresh(varById(which.value)))) },
+        ...project.variables.map((k) => el("option", { value: k.id, textContent: k.name })));
+      which.value = v.id;
+      const op = el("select", { onchange: () => commit(() => {
+        t.op = op.value;
+        if (PNC.takesValue(v.type, t.op) && t.x === undefined) t.x = firstValue(v);
+      }) }, ...ops[v.type].map(([k, l]) => el("option", { value: k, textContent: l })));
+      op.value = t.op;
+      box.append(el("div", { className: "line" }, which, op, PNC.takesValue(v.type, t.op) && valueInput(v, t.x, (x) => commit(() => { t.x = x; })), remove));
+    });
+    box.append(el("div", { className: "buttons" }, button(add, () => commit(() => {
+      const k = project.variables[0];
+      list.push({ v: k.id, op: ops[k.type][0][0], x: firstValue(k) });
+    }), { disabled: !project.variables.length, title: project.variables.length ? "" : "Add a variable first, under Logic" })));
+    return box;
+  }
+  const testsEditor = (list, empty) => linesEditor(list, PNC.TESTS, empty, "Add condition");
+  const changesEditor = (list) => linesEditor(list, PNC.CHANGES, "No variables change.", "Add change");
+
+  // ----- zones
   function zoneTags(node, z) {
     return [
-      !z.go && el("span", { className: "tag bad", textContent: "does nothing" }),
+      !z.does && el("span", { className: "tag bad", textContent: "does nothing" }),
+      z.does && !z.on && el("span", { className: "tag", textContent: "off now", title: "None of its outcomes can happen in the test state" }),
       outdated(node, z.zone) && el("span", { className: "tag bad", textContent: "node moved", title: "The node has moved since this outline was drawn" }),
       z.auto && isBlocked(node, z.to) && el("span", { className: "tag bad", textContent: "blocked", title: "Something solid is between these nodes" }),
     ].filter(Boolean);
   }
+  // Click a zone as the player would, in the test state
+  function perform(z) {
+    if (!z.now) return toast("This zone is off in the test state.");
+    testState = PNC.apply(z.now.set, testValues(), project.variables);
+    if (z.now.win) toast("Here the player wins and sees the score page.");
+    if (z.now.go) goTo(z.now.go); else { refresh(); showPano(); }
+  }
+  function outcomesEditor(n, zone, z) {
+    const many = zone.actions.length > 1, out = [el("h3", { textContent: "When clicked" })];
+    if (many) out.push(el("p", { textContent: "The first outcome whose conditions hold is the one that happens. If none hold, the zone is off and the player cannot click it." }));
+    zone.actions.forEach((a, i) => {
+      const then = el("select", { onchange: () => commit(() => {
+        a.go = then.value === "win" ? null : then.value || null;
+        if (then.value === "win") a.win = true; else delete a.win;
+      }) }, el("option", { value: "", textContent: "Stay here" }),
+      ...project.nodes.filter((k) => k !== n).map((k) => el("option", { value: k.id, textContent: "Go to " + k.name })),
+      el("option", { value: "win", textContent: "Win the game" }));
+      then.value = a.win ? "win" : a.go || "";
+      out.push(el("div", { className: "outcome" + (z.now === a ? " now" : "") },
+        el("div", { className: "outcome-head" },
+          el("strong", { textContent: many ? `Outcome ${i + 1}` : "Outcome" }),
+          z.now === a && el("span", { className: "tag final", textContent: "happens now" }),
+          many && button("Move up", () => commit(() => { zone.actions.splice(i, 1); zone.actions.splice(i - 1, 0, a); }), { disabled: i === 0 }),
+          many && button("×", () => commit(() => zone.actions.splice(i, 1)), { className: "remove", title: "Remove this outcome" })),
+        el("div", { className: "sub", textContent: "If" }), testsEditor(a.when, "Always."),
+        el("div", { className: "sub", textContent: "Change" }), changesEditor(a.set),
+        el("div", { className: "sub", textContent: "Then" }), then));
+    });
+    out.push(el("div", { className: "buttons" },
+      button("Add outcome", () => commit(() => zone.actions.push({ when: [], set: [], go: null }))),
+      button("Try clicking it", () => perform(z), { disabled: !z.now, title: "Do what the player would get now, using the test state" })));
+    return out;
+  }
   function zonePanel(n, zone) {
     const z = zonesOf(n).find((k) => k.id === zone.id), shape = zone.shape, drawn = n.zones.filter((k) => k.shape.polygon), place = drawn.indexOf(zone);
-    const go = el("select", { onchange: () => setDestination(zone, go.value || null) }, el("option", { value: "", textContent: "Do nothing yet" }));
-    for (const k of project.nodes) if (k !== n) go.append(el("option", { value: k.id, textContent: "Go to " + k.name }));
-    go.value = zone.action.go || "";
     const restack = (to) => commit(() => { n.zones = n.zones.filter((k) => k !== zone); if (to) n.zones.push(zone); else n.zones.unshift(zone); });
     const retrace = () => {
       const p = scene && scene.outline(shape.traced, PNC.position(n));
@@ -570,17 +783,18 @@
         const v = e.target.value.trim();
         commit(() => { if (v) zone.name = v; else delete zone.name; });
       } })),
-      field("When clicked", go),
-      z.go && el("div", { className: "buttons" }, button("Go there", () => goTo(z.go))),
+      ...outcomesEditor(n, zone, z),
       el("h3", { textContent: "Outline" }),
-      el("p", { textContent: z.auto ? "Automatic: it follows both nodes when they move. Changing it by hand stops that."
+      el("p", { textContent: z.auto ? `Automatic: it surrounds ${z.to.name} and follows both nodes when they move. Changing it by hand stops that.`
         : shape.traced ? "Traced around " + shape.traced.join(", ") + "." : "Drawn by hand." }),
+      z.auto && numberField("Size (%)", 100 * (shape.size || 1), (v) => { if (v === 100) delete shape.size; else shape.size = v / 100; }, { min: 20, max: 300, whole: true, scrub: 1 }),
       outdated(n, zone) && el("p", { className: "bad", textContent: "The node has moved since this was drawn. Check that it still lines up." }),
       el("div", { className: "buttons" },
+        z.to && button("Go to " + z.to.name, () => goTo(z.to.id)),
         shape.traced && button("Trace again", retrace),
         outdated(n, zone) && button("It lines up", () => commit(() => { shape.eye = PNC.position(n); })),
-        !z.auto && z.go && button("Make automatic", () => { corner = null; commit(() => { zone.shape = { toward: z.go }; }); })),
-      el("p", { textContent: "Drag corners to move them, small dots to add corners, or the inside to move it all. Click a corner and press Delete to remove it." }),
+        !z.auto && z.to && button("Make automatic", () => { corner = null; commit(() => { zone.shape = { toward: z.to.id }; }); })),
+      !z.auto && el("p", { textContent: "Drag corners to move them, small dots to add corners, or the inside to move it all. Click a corner and press Delete to remove it." }),
       !z.auto && drawn.length > 1 && el("div", { className: "buttons" },
         button("Bring to front", () => restack(true), { disabled: place === drawn.length - 1 }),
         button("Send to back", () => restack(false), { disabled: place === 0 })),
@@ -588,8 +802,185 @@
     ];
   }
 
+  // ----- variables and rules
+  function closeLogic() {
+    logicOpen = false;
+    selectedVar = selectedRule = null;
+    if (zoneTool === "pick") zoneTool = "select";
+  }
+  function addVariable() {
+    let k = project.variables.length + 1;
+    while (project.variables.some((v) => v.name === "Variable " + k)) k++;
+    const v = { id: newId("v"), name: "Variable " + k, type: "bool", initial: false, score: false };
+    selectedVar = v.id;
+    commit(() => project.variables.push(v));
+  }
+  function addRule() {
+    let k = project.rules.length + 1;
+    while (project.rules.some((r) => r.name === "Rule " + k)) k++;
+    const r = { id: newId("r"), name: "Rule " + k, objects: [], collections: [], when: [] };
+    selectedRule = r.id;
+    commit(() => project.rules.push(r));
+  }
+  function retype(v, type) {
+    for (const k of ["min", "max", "values"]) delete v[k];
+    v.type = type;
+    if (type === "bool") v.initial = false;
+    if (type === "int") Object.assign(v, { min: 0, max: 10, initial: 0 });
+    if (type === "enum") {
+      v.values = [{ id: newId("e"), name: "First" }, { id: newId("e"), name: "Second" }];
+      v.initial = v.values[0].id;
+    }
+  }
+  function logicPanel() {
+    const out = [el("h2", { textContent: "Game logic" }), el("h3", { textContent: "Variables" })];
+    for (const v of project.variables) out.push(el("div", { className: "row" },
+      button(v.name, () => { selectedVar = v.id; refresh(); }, { className: "name" }),
+      el("span", { className: "tag", textContent: "starts as " + (v.type === "bool" ? String(v.initial) : PNC.showValue(v, v.initial)) })));
+    if (!project.variables.length) out.push(el("p", { textContent: "None yet. Variables hold the state of the game, such as whether the player has found something." }));
+    out.push(el("div", { className: "buttons" }, button("Add variable", addVariable)));
+    out.push(el("h3", { textContent: "Visibility rules" }));
+    for (const r of project.rules) {
+      const n = project.nodes.filter((k) => k.plan && k.plan.lit.includes(r.id)).length;
+      out.push(el("div", { className: "row" }, button(r.name, () => { selectedRule = r.id; refresh(); }, { className: "name" }),
+        el("span", { className: "tag", textContent: n === 1 ? "1 node" : n + " nodes" })));
+    }
+    if (!project.rules.length) out.push(el("p", { textContent: "None yet. A rule shows or hides objects depending on variables, for example hiding something once the player has picked it up." }));
+    out.push(el("div", { className: "buttons" }, button("Add rule", addRule)));
+    out.push(el("h3", { textContent: "Ending" }),
+      textField("Title", project.ending, (v) => { project.ending = v; }),
+      el("p", { textContent: "When the player wins they see this, their time, and the variables marked for the score page." }));
+    return out;
+  }
+  function varPanel(v) {
+    const used = usesOf((t) => t.v === v.id);
+    const type = el("select", { disabled: used.length > 0, onchange: () => commit(() => retype(v, type.value)) },
+      ...Object.entries(TYPE_NAMES).map(([k, l]) => el("option", { value: k, textContent: l })));
+    type.value = v.type;
+    const out = [
+      button("Back to game logic", () => { selectedVar = null; refresh(); }),
+      el("h2", { textContent: v.name, style: "margin-top: 14px" }),
+      textField("Name", v.name, (x) => { v.name = x; }),
+      field("Type", type),
+      used.length > 0 && el("p", { textContent: "The type cannot change while the variable is in use." }),
+    ];
+    if (v.type === "int") out.push(
+      numberField("Lowest", v.min, (x) => { v.min = x; v.max = Math.max(v.max, x); v.initial = clampTo(v, v.initial); }, { whole: true }),
+      numberField("Highest", v.max, (x) => { v.max = x; v.min = Math.min(v.min, x); v.initial = clampTo(v, v.initial); }, { whole: true }));
+    if (v.type === "enum") {
+      out.push(el("h3", { textContent: "Values" }));
+      v.values.forEach((k, i) => {
+        const inUse = usesOf((t) => t.v === v.id && t.x === k.id).length > 0;
+        out.push(el("div", { className: "row" },
+          el("input", { value: k.name, className: "name", "aria-label": "Value name", onchange: (e) => {
+            const x = e.target.value.trim();
+            if (x) commit(() => { k.name = x; }); else e.target.value = k.name;
+          } }),
+          button("×", () => commit(() => { v.values.splice(i, 1); if (v.initial === k.id) v.initial = v.values[0].id; }),
+            { className: "remove", disabled: inUse || v.values.length < 2, title: inUse ? "This value is in use" : "Remove this value" })));
+      });
+      out.push(el("div", { className: "buttons" }, button("Add value", () => commit(() => v.values.push({ id: newId("e"), name: "Value " + (v.values.length + 1) })))));
+    }
+    out.push(
+      field("Starts as", valueInput(v, v.initial, (x) => commit(() => { v.initial = clampTo(v, x); }))),
+      el("label", { className: "check" }, el("input", { type: "checkbox", checked: !!v.score, onchange: (e) => commit(() => { v.score = e.target.checked; }) }), "Show on the score page"),
+      el("h3", { textContent: "Used by" }),
+      ...(used.length ? used.map((u) => el("p", { textContent: u })) : [el("p", { textContent: "Nothing yet." })]),
+      el("h3", {}),
+      button("Delete variable", () => { selectedVar = null; commit(() => { project.variables = project.variables.filter((k) => k !== v); }); },
+        { className: "danger", disabled: used.length > 0, title: used.length ? "Remove its uses first" : "" }));
+    return out;
+  }
+  const outlines = new Map();
+  function outlineOf(name) {
+    const eye = PNC.position(current()), key = [sceneName, ...eye, name].join();
+    if (!outlines.has(key)) { if (outlines.size > 500) outlines.clear(); outlines.set(key, scene && scene.outline([name], eye)); }
+    return outlines.get(key);
+  }
+  function rulePanel(r) {
+    const picking = zoneTool === "pick", out = [
+      button("Back to game logic", () => { selectedRule = null; if (picking) zoneTool = "select"; refresh(); }),
+      el("h2", { textContent: r.name, style: "margin-top: 14px" }),
+      textField("Name", r.name, (x) => { r.name = x; }),
+      el("h3", { textContent: "Objects" }),
+    ];
+    const item = (text, remove) => el("div", { className: "row" }, el("span", { className: "name", textContent: text, title: text }), button("×", remove, { className: "remove", title: "Remove" }));
+    for (const name of r.objects) out.push(item(name, () => commit(() => { r.objects = r.objects.filter((k) => k !== name); })));
+    for (const c of r.collections) out.push(item("Collection: " + c, () => commit(() => { r.collections = r.collections.filter((k) => k !== c); })));
+    if (!r.objects.length && !r.collections.length) out.push(el("p", { textContent: "None yet." }));
+    const add = scene && scene.collections.length > 0 && el("select", { onchange: () => commit(() => { r.collections.push(add.value); }) },
+      el("option", { value: "", textContent: "Add a collection" }),
+      ...scene.collections.filter((c) => !r.collections.includes(c)).map((c) => el("option", { value: c, textContent: c })));
+    out.push(el("div", { className: "buttons" },
+      button(picking ? "Stop picking" : "Pick objects", () => {
+        if (view !== "node") setView("node");
+        setZoneTool(picking ? "select" : "pick");
+      }), add),
+      picking && el("p", { textContent: "Click objects in the view to add or remove them. Those in this rule are outlined in green." }));
+    out.push(el("h3", { textContent: "Shown when" }),
+      testsEditor(r.when, "Always shown. Add a condition to hide the objects at other times."),
+      el("h3", { textContent: "Nodes that need a render for each case" }));
+    const seen = project.nodes.filter((k) => k.plan && k.plan.lit.includes(r.id));
+    for (const k of seen) out.push(el("div", { className: "row" },
+      button(k.name, () => (view === "node" ? goTo(k.id) : ((selected = k.id), refresh())), { className: "name" }),
+      el("span", { className: "tag", textContent: (k.show || {})[r.id] === "vary" ? "set by hand" : "sees it" })));
+    if (!seen.length) out.push(el("p", { textContent: "None. No node can see these objects." }));
+    out.push(el("h3", {}), button("Delete rule", () => {
+      selectedRule = null;
+      if (picking) zoneTool = "select";
+      commit(() => {
+        project.rules = project.rules.filter((k) => k !== r);
+        for (const n of project.nodes) if (n.show) { delete n.show[r.id]; if (!Object.keys(n.show).length) delete n.show; }
+      });
+    }, { className: "danger" }));
+    return out;
+  }
+
+  // ----- nodes
+  function visibilitySection(n) {
+    if (!project.rules.length) return [];
+    const out = [el("h3", { textContent: "Visibility rules here" }),
+      el("p", { textContent: "Rules for objects this node can see get a render for each case. Mark one by hand for shadows or reflections, or to ignore a distant change." })];
+    for (const r of project.rules) {
+      const auto = { ...n, show: undefined }, seen = modeAt(auto, r) === "vary";
+      const s = el("select", { "aria-label": r.name, onchange: () => commit(() => {
+        n.show = n.show || {};
+        if (s.value === "auto") delete n.show[r.id]; else n.show[r.id] = s.value;
+        if (!Object.keys(n.show).length) delete n.show;
+      }) },
+      el("option", { value: "auto", textContent: seen ? "Seen: a render for each case" : "Not seen: ignored" }),
+      el("option", { value: "vary", textContent: "A render for each case" }),
+      el("option", { value: "shown", textContent: "Always shown here" }),
+      el("option", { value: "hidden", textContent: "Always hidden here" }));
+      s.value = (n.show || {})[r.id] || "auto";
+      out.push(field(r.name, s));
+    }
+    return out;
+  }
+  function testStateSection() {
+    if (!project.variables.length) return [];
+    const state = testValues(), set = (v, x) => { testState[v.id] = clampTo(v, x); refresh(); showPano(); };
+    return [el("h3", { textContent: "Test state" }),
+      el("p", { textContent: "Variable values for trying things out here. Double-click a zone to click it as the player would. Not saved." }),
+      ...project.variables.map((v) => field(v.name, valueInput(v, state[v.id], (x) => set(v, x)))),
+      el("div", { className: "buttons" }, button("Reset to the start", () => { testState = PNC.initialState(project.variables); refresh(); showPano(); }))];
+  }
+  function rendersSection(n) {
+    const busy = job.state === "running", views = viewsOf(n), now = view === "node" && viewNow(n);
+    const out = [el("h3", { textContent: views.length > 1 ? `Renders (${views.length})` : "Render" })];
+    if (views.length > 1) for (const v of views) out.push(el("div", { className: "row" },
+      el("span", { className: "name", textContent: v.label + (v === now ? " (showing)" : ""), title: v.label }),
+      el("span", { className: "tag" + (v.final ? " final" : ""), textContent: v.final ? "final" : v.draft ? "draft" : "not rendered" })));
+    for (const q of ["draft", "final"]) {
+      const m = missing(n, q);
+      out.push(el("div", { className: "row" },
+        el("span", { className: "name", textContent: q === "draft" ? "Draft" : "Final" }),
+        m ? button(m > 1 ? `Render ${m}` : "Render", () => render(q, [n.id]), { disabled: busy }) : el("span", { className: "tag final", textContent: "up to date" })));
+    }
+    return out;
+  }
   function nodePanel(n) {
-    const isStart = project.start && project.start.node === n.id, busy = job.state === "running", r = status.renders[n.id] || {};
+    const isStart = project.start && project.start.node === n.id;
     const out = [
       el("h2", { textContent: n.name }),
       textField("Name", n.name, (v) => { n.name = v; }),
@@ -608,9 +999,10 @@
       for (const z of zonesOf(n)) out.push(el("div", { className: "row" },
         button(z.name, () => selectZone(z.id, true), { className: "name", title: "Show and edit this zone" }), ...zoneTags(n, z)));
       if (!n.zones.length) out.push(el("p", { textContent: "None yet. Choose Draw zone or Trace object above." }));
+      out.push(...testStateSection());
     } else {
       out.push(el("h3", { textContent: "Connections" }));
-      const to = [...new Set(zonesOf(n).map((z) => z.to).filter(Boolean))];
+      const to = [...new Set(n.zones.flatMap(goesTo))].map(nodeById);
       for (const b of to) out.push(el("div", { className: "row" },
         button(b.name, () => { selected = b.id; refresh(); }, { className: "name", title: "Select " + b.name }),
         !leads(b, n) && el("span", { className: "tag", textContent: "one way" }),
@@ -618,10 +1010,7 @@
         button("Remove", () => disconnect(n, b), { title: "Remove every zone leading between these two nodes" })));
       if (!to.length) out.push(el("p", { textContent: "None yet. Choose Connect and click two nodes." }));
     }
-    out.push(el("h3", { textContent: "Render" }));
-    for (const q of ["draft", "final"]) out.push(el("div", { className: "row" },
-      el("span", { className: "name", textContent: q === "draft" ? "Draft" : "Final" }),
-      r[q] ? el("span", { className: "tag final", textContent: "up to date" }) : button("Render", () => render(q, [n.id]), { disabled: busy })));
+    out.push(...visibilitySection(n), ...rendersSection(n));
     out.push(el("h3", {}), button("Delete node", () => removeNode(n), { className: "danger" }));
     return out;
   }
@@ -650,14 +1039,14 @@
     if (!project.nodes.length) out.push(el("p", { textContent: "Choose Add node, then click the map." }));
     out.push(el("h3", { textContent: "Rendering" }));
     for (const q of ["draft", "final"]) {
-      const s = project.quality[q], todo = project.nodes.filter((n) => !(status.renders[n.id] || {})[q]);
-      const times = project.nodes.map((n) => (status.renders[n.id] || {})[q]).filter(Boolean).map((r) => r.seconds);
+      const s = project.quality[q], todo = project.nodes.reduce((v, n) => v + missing(n, q), 0);
+      const times = project.nodes.flatMap((n) => viewsOf(n).map((v) => v[q])).filter(Boolean).map((r) => r.seconds);
       const each = times.length ? times.reduce((a, b) => a + b) / times.length / 60 : 0;
       const name = q === "draft" ? "Draft" : "Final";
       out.push(
         numberField(name + " width", s.width, (v) => { s.width = 2 * Math.round(v / 2); }, { min: 256, max: 16384, whole: true }),
         numberField(name + " samples", s.samples, (v) => { s.samples = v; }, { min: 1, max: 4096, whole: true }),
-        todo.length && each ? el("p", { textContent: `${todo.length} to render: about ${Math.max(1, Math.round(todo.length * each))} min, going by earlier renders.` }) : null);
+        todo && each ? el("p", { textContent: `${todo} to render: about ${Math.max(1, Math.round(todo * each))} min, going by earlier renders.` }) : null);
     }
     out.push(el("p", { textContent: "Width is in pixels for the full 360 degrees. Height is half of that." }));
     return out;
@@ -679,14 +1068,15 @@
     $("source").hidden = $("zone-tools").hidden = view !== "node";
     document.querySelectorAll("[data-zone-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.zoneTool === zoneTool));
     document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tool === tool));
-    const r = (current() && status.renders[selected]) || {};
+    const r = (current() && viewNow(current())) || {};
+    $("logic").setAttribute("aria-pressed", logicOpen || !!varById(selectedVar) || !!ruleById(selectedRule));
     document.querySelectorAll("[data-source]").forEach((b) => {
       b.setAttribute("aria-pressed", b.dataset.source === source);
       b.disabled = b.dataset.source !== "preview" && !r[b.dataset.source] && b.dataset.source !== source;
     });
     $("undo").disabled = !undoStack.length;
     for (const q of ["draft", "final"]) {
-      const b = $("render-" + q), n = project.nodes.filter((k) => !(status.renders[k.id] || {})[q]).length;
+      const b = $("render-" + q), n = project.nodes.reduce((v, k) => v + missing(k, q), 0);
       b.textContent = n ? `Render all ${q}s (${n})` : `All ${q}s done`;
       b.hidden = !project.nodes.length;
       b.disabled = !n || job.state === "running";
@@ -695,7 +1085,8 @@
       ? (source !== "preview" && !r[source] ? "This render does not exist yet, so the preview is shown. " : "") + (
         zoneTool === "draw" ? (sketch.length > 2 ? "Click the first corner or press Return to finish. Backspace removes the last corner." : "Click to place corners. Drag to look around.")
         : zoneTool === "trace" ? (tracing ? tracing.names[tracing.names.length - 1] + ". Click to trace it" + (canExtend() ? ", or Shift-click to add it to the selected zone." : ".") : "Point at an object. Drag to look around.")
-        : "Drag to look. Click a zone to edit it, double-click to go there.")
+        : zoneTool === "pick" ? (tracing ? tracing.names[0] + ". Click to " + (ruleById(selectedRule).objects.includes(tracing.names[0]) ? "take it out of" : "add it to") + " the rule." : "Point at an object. Drag to look around.")
+        : "Drag to look. Click a zone to edit it, double-click to click it as the player would.")
       : tool === "add" ? "Click to drop a node on the surface you see."
       : tool === "connect" ? (connectFrom ? "Click the node to connect to." : "Click the first node.")
       : "Drag a node to move it. Drag the map to scroll, use the wheel to zoom.";
@@ -709,7 +1100,10 @@
     if ((background || pointer) && (pointer || ($("panel").contains(active) && /^(INPUT|SELECT)$/.test(active.tagName)))) return;
     const top = $("panel").scrollTop;
     fieldCount = 0;
-    $("panel").replaceChildren(...(view === "node" && zoneById(selectedZone) ? zonePanel(current(), zoneById(selectedZone)) : current() ? nodePanel(current()) : projectPanel()).filter(Boolean));
+    const which = varById(selectedVar) ? varPanel(varById(selectedVar)) : ruleById(selectedRule) ? rulePanel(ruleById(selectedRule))
+      : logicOpen ? logicPanel() : view === "node" && zoneById(selectedZone) ? zonePanel(current(), zoneById(selectedZone))
+      : current() ? nodePanel(current()) : projectPanel();
+    $("panel").replaceChildren(...which.filter(Boolean));
     $("panel").scrollTop = top;
   }
 
@@ -763,6 +1157,7 @@
     }
     connectFrom = null;
     selected = p.node ? p.node.id : null;
+    closeLogic();
     refresh();
   });
   overlay.addEventListener("pointercancel", () => {
@@ -776,8 +1171,9 @@
       if (n) { selected = n.id; setView("node"); }
     } else {
       if (!current() || zoneTool !== "select" || handleUnder(...at(e))) return;
-      const z = zoneUnder(...at(e));
-      if (z && z.go) goTo(z.go);
+      // the zone the player would get here: the frontmost one that is on
+      const z = PNC.zoneAt(dirAt(...at(e)), zonesOf(current()).filter((k) => k.on));
+      if (z) perform(z);
     }
   });
   overlay.addEventListener("wheel", (e) => {
@@ -868,10 +1264,10 @@
   // ----- tracing an object
   const canExtend = () => { const z = zoneById(selectedZone); return !!(z && z.shape.traced && !outdated(current(), z)); };
   function traceAt(x, y, extend) {
-    const eye = PNC.position(current()), hit = scene && scene.raycast(eye, dirAt(x, y));
+    const eye = PNC.position(current()), hit = scene && scene.raycast(eye, dirAt(x, y), Infinity, { skip: hider(hiddenAt(current(), testValues())) });
     if (!hit) return null;
     const had = extend && canExtend() ? zoneById(selectedZone).shape.traced : [];
-    const names = [...had.filter((n) => n !== hit.object.name), hit.object.name], key = [sceneName, ...eye, ...names].join();
+    const names = [...had.filter((n) => n !== hit.object.name), hit.object.name], key = [sceneName, ...eye, ...names, ...hiddenAt(current(), testValues()).objects].join();
     if (!traceAt.last || traceAt.last.key !== key) traceAt.last = { key, names, polygon: scene.outline(names, eye) };
     return traceAt.last;
   }
@@ -892,6 +1288,13 @@
     } else addZone(t.polygon, t.names);
   }
 
+  function pickClick(x, y) {
+    const r = ruleById(selectedRule), t = traceAt(x, y, false);
+    if (!r || !t) return;
+    const name = t.names[0];
+    commit(() => { r.objects = r.objects.includes(name) ? r.objects.filter((k) => k !== name) : [...r.objects, name]; });
+  }
+
   PNC.lookControls(overlay, cam, {
     enabled: () => !!project && view === "node" && !!current(),
     change: () => { tracing = null; redraw(); },
@@ -899,13 +1302,14 @@
     hover: (x, y, e) => {
       nodeMouse = [x, y];
       if (zoneTool === "draw") { if (sketch.length) redraw(); return; }
-      if (zoneTool === "trace") return showTrace(x, y, e.shiftKey);
+      if (zoneTool === "trace" || zoneTool === "pick") return showTrace(x, y, zoneTool === "trace" && e.shiftKey);
       const z = zoneUnder(x, y);
       overlay.style.cursor = handleUnder(x, y) ? "crosshair" : z && z.id === selectedZone ? "move" : z ? "pointer" : "grab";
     },
     click: (x, y, e) => {
       if (zoneTool === "draw") return sketchClick(x, y);
       if (zoneTool === "trace") return traceClick(x, y, e.shiftKey);
+      if (zoneTool === "pick") return pickClick(x, y);
       const z = zoneUnder(x, y);
       selectZone(z ? z.id : null);
     },
@@ -914,6 +1318,12 @@
   // ---------- buttons and keys ----------
   $("view-map").onclick = () => setView("map");
   $("view-node").onclick = () => setView("node");
+  $("logic").onclick = () => {
+    const open = logicOpen || varById(selectedVar) || ruleById(selectedRule);
+    closeLogic();
+    logicOpen = !open;
+    refresh();
+  };
   $("fit").onclick = fit;
   $("undo").onclick = undo;
   $("build").onclick = build;
@@ -964,7 +1374,7 @@
     }
     pano = new PNC.Pano(gl);
     glCanvas.addEventListener("webglcontextlost", () => toast("The graphics driver reset. Reload this page; your project is saved."));
-    project = await api("project");
+    project = migrate(await api("project"));
     document.title = project.title + " | Point-and-click creator";
     await loadStatus();
     // look for edits to the .blend when coming back from Blender

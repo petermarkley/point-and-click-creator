@@ -115,12 +115,14 @@
 
   PNC.position = (node) => [node.x, node.y, node.floor + node.eye];
 
-  // The automatic zone toward another node: roughly a person standing there, kept easy to click.
-  PNC.towardPolygon = function (from, to) {
+  // The automatic zone toward another node: a generous box around a person standing there.
+  // size scales it (1 is the default). It never grows past about 110 degrees across.
+  PNC.towardPolygon = function (from, to, size = 1) {
     const a = PNC.position(from), b = PNC.position(to);
     const d = sub([b[0], b[1], b[2] - to.eye / 2], a), dist = Math.hypot(...d) || 1;
-    const half = Math.atan((0.6 * to.eye) / dist);
-    const tv = Math.tan(clamp(half, 5 * DEG, 20 * DEG)), th = Math.tan(clamp(half * 0.8, 5 * DEG, 18 * DEG));
+    const half = Math.atan((0.6 * to.eye) / dist), k = 3 * size;
+    const tv = Math.tan(Math.min(55 * DEG, k * clamp(half, 5 * DEG, 20 * DEG)));
+    const th = Math.tan(Math.min(50 * DEG, k * clamp(half * 0.8, 5 * DEG, 18 * DEG)));
     const { yaw, pitch } = PNC.yawPitch(norm(d)), { f, r, u } = PNC.basis(yaw, pitch);
     return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => norm(mix(f, r, 1, x * th, u, y * tv)));
   };

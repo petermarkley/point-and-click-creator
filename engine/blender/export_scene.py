@@ -122,6 +122,34 @@ def match_render_visibility(scene):
             pass  # in a collection excluded from the view layer: not rendered either
 
 
+def collections_of():
+    """Object name -> every collection it is in, including collections that contain those."""
+    parents = {}
+    for c in bpy.data.collections:
+        for child in c.children:
+            parents.setdefault(child.name, set()).add(c.name)
+
+    def up(name, seen):
+        for p in parents.get(name, ()):
+            if p not in seen:
+                seen.add(p)
+                up(p, seen)
+        return seen
+
+    cache = {}
+
+    def of(ob):
+        if ob.name not in cache:
+            names = set()
+            for c in ob.users_collection:
+                if c.name in bpy.data.collections:  # not the scene's own top collection
+                    names.add(c.name)
+                    up(c.name, names)
+            cache[ob.name] = sorted(names)
+        return cache[ob.name]
+    return of
+
+
 def main(out):
     scene = bpy.context.scene
     match_render_visibility(scene)
@@ -130,6 +158,7 @@ def main(out):
 
     verts, index = array("f"), array("I")
     objects, materials, mat_ids = [], [], {}
+    collections = collections_of()
 
     def mat_id(mat):
         key = mat.name_full if mat else None
@@ -172,8 +201,9 @@ def main(out):
                             index.extend((tri[3 * t] + base, tri[3 * t + 1] + base, tri[3 * t + 2] + base))
                 groups.append([start, len(index) - start, mat_id(slots[min(m, len(slots) - 1)])])
             verts.extend(co)
+            owner = inst.parent if inst.is_instance else ob
             objects.append({
-                "name": (inst.parent if inst.is_instance else ob).name,
+                "name": owner.name, "in": collections(owner.original),
                 "start": first, "count": len(index) - first,
                 "min": [min(co[k::3]) for k in range(3)],
                 "max": [max(co[k::3]) for k in range(3)],
@@ -186,6 +216,7 @@ def main(out):
     header = json.dumps({
         "vertexCount": len(verts) // 3, "indexCount": len(index),
         "background": background(scene), "materials": materials, "objects": objects,
+        "collections": sorted({c for o in objects for c in o["in"]}),
     }).encode()
     header += b" " * (-len(header) % 4)
     tmp = out + ".partial"
