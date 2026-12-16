@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game player</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="player.css">
+</head>
+<body>
+<canvas id="view" aria-label="Panorama. Drag or use the arrow keys to look around, click to move."></canvas>
+<main id="cover">
+  <h1 id="title">Open a game</h1>
+  <p id="message">Choose a .game file, or drop one here.</p>
+  <button id="begin" hidden>Begin</button>
+  <label id="open" class="button">Choose a game file<input id="file" type="file" accept=".game"></label>
+</main>
+<script src="../shared/sphere.js"></script>
+<script src="../shared/pano.js"></script>
+<script src="zip.js"></script>
+<script src="player.js"></script>
+</body>
+</html>

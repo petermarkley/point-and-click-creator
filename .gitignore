@@ -1,0 +1,5 @@
+claude_session-*
+game-*/cache
+game-*/dist
+game-*/renders
+.DS_Store

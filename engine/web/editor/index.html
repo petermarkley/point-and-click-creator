@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Point-and-click creator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header>
+  <div class="group" role="group" aria-label="View">
+    <button id="view-map">Overhead</button><button id="view-node">In node</button>
+  </div>
+  <div class="group" id="tools" role="group" aria-label="Tool">
+    <button data-tool="select" title="Select and move nodes (V)">Select</button><button data-tool="add" title="Click the map to drop a node (N)">Add node</button><button data-tool="connect" title="Click two nodes to connect them (C)">Connect</button>
+  </div>
+  <div class="group" id="zone-tools" role="group" aria-label="Zone tool" hidden>
+    <button data-zone-tool="select" title="Select and edit click zones (V)">Select</button><button data-zone-tool="draw" title="Draw a click zone corner by corner (D)">Draw zone</button><button data-zone-tool="trace" title="Make a click zone around an object (T)">Trace object</button>
+  </div>
+  <div class="group" id="source" role="group" aria-label="Show" hidden>
+    <button data-source="preview">Preview</button><button data-source="draft">Draft render</button><button data-source="final">Final render</button>
+  </div>
+  <button id="fit" title="Fit the scene in the window (F)">Fit</button>
+  <button id="undo" title="Undo (Cmd/Ctrl-Z)">Undo</button>
+  <span id="saved" role="status"></span>
+  <button id="render-draft" title="Render every node whose draft is missing or out of date" hidden></button>
+  <button id="render-final" title="Render every node whose final is missing or out of date" hidden></button>
+  <button id="build" class="primary">Build and play</button>
+</header>
+<div id="work">
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <canvas id="overlay"></canvas>
+    <label id="cutter">Cut away above <output id="cut-value"></output>
+      <input id="cut" type="range" min="0" max="1000" value="1000" aria-label="Cut away everything above this height">
+    </label>
+    <div id="hint"></div>
+    <div id="empty" hidden></div>
+  </div>
+  <aside id="panel"></aside>
+</div>
+<footer id="job" hidden>
+  <span id="job-text"></span><progress id="job-bar" max="1"></progress><button id="job-cancel">Cancel</button>
+</footer>
+<div id="toast" role="alert" hidden></div>
+<script src="../shared/sphere.js"></script>
+<script src="../shared/pano.js"></script>
+<script src="scene.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>
