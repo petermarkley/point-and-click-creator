@@ -124,6 +124,8 @@
     sceneName = name;
     blocked.clear();
     if (first) fit(); else updateCut();
+    // suggestions for typing object names
+    $("object-names").replaceChildren(...[...new Set(scene.objects.map((o) => o.name))].sort().map((n) => el("option", { value: n })));
     if (updatePlans()) changed();
   }
 
@@ -294,6 +296,13 @@
     }
     return { objects, collections };
   }
+  // What the node view leaves out: hidden in the test state, and while picking, the rule's own objects,
+  // so that clicks reach whatever is behind or inside them
+  function viewHidden() {
+    const h = hiddenAt(current(), testValues()), r = zoneTool === "pick" && ruleById(selectedRule);
+    if (r) { r.objects.forEach((o) => h.objects.add(o)); r.collections.forEach((c) => h.collections.add(c)); }
+    return h;
+  }
   const hider = ({ objects, collections }) => (objects.size || collections.size ? (o) => objects.has(o.name) || o.in.some((c) => collections.has(c)) : null);
 
   // Can a node see any object of a rule? Objects named by any rule do not count as blocking the view,
@@ -440,7 +449,7 @@
       drawGraph(w, h);
     } else if (current()) {
       if (source !== "preview" && pano.tex) pano.draw(cam, w / h);
-      else if (scene) scene.drawFrom(PNC.position(current()), cam, w / h, hider(hiddenAt(current(), testValues())));
+      else if (scene) scene.drawFrom(PNC.position(current()), cam, w / h, hider(viewHidden()));
       drawZones(w, h);
     }
   }
@@ -911,12 +920,20 @@
     const add = scene && scene.collections.length > 0 && el("select", { onchange: () => commit(() => { r.collections.push(add.value); }) },
       el("option", { value: "", textContent: "Add a collection" }),
       ...scene.collections.filter((c) => !r.collections.includes(c)).map((c) => el("option", { value: c, textContent: c })));
+    const byName = el("input", { placeholder: "Type an object's name", spellcheck: false, onchange: () => {
+      const name = byName.value.trim();
+      if (!name) return;
+      if (scene && !scene.objects.some((o) => o.name === name)) return toast(`The scene has no object called "${name}".`);
+      if (!r.objects.includes(name)) commit(() => { r.objects = [...r.objects, name]; });
+    } });
+    byName.setAttribute("list", "object-names");
+    out.push(field("Add by name", byName));
     out.push(el("div", { className: "buttons" },
       button(picking ? "Stop picking" : "Pick objects", () => {
         if (view !== "node") setView("node");
         setZoneTool(picking ? "select" : "pick");
       }), add),
-      picking && el("p", { textContent: "Click objects in the view to add or remove them. Those in this rule are outlined in green." }));
+      picking && el("p", { textContent: "Click objects in the view to add them. While picking, objects already in this rule are left out of the view and outlined in green, so you can reach what is behind or inside them." }));
     out.push(el("h3", { textContent: "Shown when" }),
       testsEditor(r.when, "Always shown. Add a condition to hide the objects at other times."),
       el("h3", { textContent: "Nodes that need a render for each case" }));
@@ -1085,7 +1102,7 @@
       ? (source !== "preview" && !r[source] ? "This render does not exist yet, so the preview is shown. " : "") + (
         zoneTool === "draw" ? (sketch.length > 2 ? "Click the first corner or press Return to finish. Backspace removes the last corner." : "Click to place corners. Drag to look around.")
         : zoneTool === "trace" ? (tracing ? tracing.names[tracing.names.length - 1] + ". Click to trace it" + (canExtend() ? ", or Shift-click to add it to the selected zone." : ".") : "Point at an object. Drag to look around.")
-        : zoneTool === "pick" ? (tracing ? tracing.names[0] + ". Click to " + (ruleById(selectedRule).objects.includes(tracing.names[0]) ? "take it out of" : "add it to") + " the rule." : "Point at an object. Drag to look around.")
+        : zoneTool === "pick" ? (tracing ? tracing.names[0] + ". Click to add it to the rule." : "Point at an object. Drag to look around.")
         : "Drag to look. Click a zone to edit it, double-click to click it as the player would.")
       : tool === "add" ? "Click to drop a node on the surface you see."
       : tool === "connect" ? (connectFrom ? "Click the node to connect to." : "Click the first node.")
@@ -1264,10 +1281,10 @@
   // ----- tracing an object
   const canExtend = () => { const z = zoneById(selectedZone); return !!(z && z.shape.traced && !outdated(current(), z)); };
   function traceAt(x, y, extend) {
-    const eye = PNC.position(current()), hit = scene && scene.raycast(eye, dirAt(x, y), Infinity, { skip: hider(hiddenAt(current(), testValues())) });
+    const eye = PNC.position(current()), hit = scene && scene.raycast(eye, dirAt(x, y), Infinity, { skip: hider(viewHidden()) });
     if (!hit) return null;
     const had = extend && canExtend() ? zoneById(selectedZone).shape.traced : [];
-    const names = [...had.filter((n) => n !== hit.object.name), hit.object.name], key = [sceneName, ...eye, ...names, ...hiddenAt(current(), testValues()).objects].join();
+    const names = [...had.filter((n) => n !== hit.object.name), hit.object.name], key = [sceneName, ...eye, ...names, ...viewHidden().objects, ...viewHidden().collections].join();
     if (!traceAt.last || traceAt.last.key !== key) traceAt.last = { key, names, polygon: scene.outline(names, eye) };
     return traceAt.last;
   }
@@ -1292,7 +1309,7 @@
     const r = ruleById(selectedRule), t = traceAt(x, y, false);
     if (!r || !t) return;
     const name = t.names[0];
-    commit(() => { r.objects = r.objects.includes(name) ? r.objects.filter((k) => k !== name) : [...r.objects, name]; });
+    if (!r.objects.includes(name)) commit(() => { r.objects = [...r.objects, name]; });
   }
 
   PNC.lookControls(overlay, cam, {

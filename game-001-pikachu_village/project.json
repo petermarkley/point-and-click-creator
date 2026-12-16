@@ -1,6 +1,6 @@
 {
  "format": 3,
- "rev": 215,
+ "rev": 216,
  "title": "Pikachu Village",
  "blend": "env_scene_src/pikachu_village.blend",
  "defaultEye": 1.6,
@@ -1342,7 +1342,8 @@
       "bits": "0",
       "label": "Show cup hidden",
       "hidden": [
-       "POV_157_union_6_union_1_union_0_difference_0_Cone"
+       "POV_157_union_6_union_1_union_0_difference_0_Cone",
+       "POV_157_union_6_union_1_union_1_Cone"
       ],
       "collections": []
      }
@@ -2314,7 +2315,8 @@
    "id": "rarqf1af",
    "name": "Show cup",
    "objects": [
-    "POV_157_union_6_union_1_union_0_difference_0_Cone"
+    "POV_157_union_6_union_1_union_0_difference_0_Cone",
+    "POV_157_union_6_union_1_union_1_Cone"
    ],
    "collections": [],
    "when": [
