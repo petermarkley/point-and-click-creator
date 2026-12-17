@@ -2,4 +2,7 @@ claude_session-*
 game-*/cache
 game-*/dist
 game-*/renders
+example_game/cache
+example_game/dist
+example_game/renders
 .DS_Store

@@ -22,8 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 ENGINE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(ENGINE)
+EXAMPLE = "example_game"  # listed after the author's own games, which are named game-001-title
 WEB = os.path.join(ENGINE, "web")
-HELPER_VERSION = 2  # bump when the editor needs something new from this file, and change it in editor.js too
+HELPER_VERSION = 3  # bump when the editor needs something new from this file, and change it in editor.js too
 RENDER_VERSION = 3  # bump when render_job.py changes what an image looks like
 EXPORT_VERSION = 3
 QUALITIES = ("draft", "final")
@@ -83,6 +85,12 @@ def describe(item):
             "author": text("author"), "title": text("src-title"), "license": text("license"),
             "url": web_link(item.get("download-url")), "licenseUrl": web_link(item.get("license-url")),
             "edited": item.get("edited") is True}
+
+
+def file_slug(title):
+    """A title as a plain file name: "Café Noir" is cafe_noir."""
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "_", plain).strip("_") or "game"
 
 
 def attribution_fields(about):
@@ -185,8 +193,10 @@ def credits_for(game, names, included, attributions):
 
 
 class Game:
-    def __init__(self, folder, blender):
+    def __init__(self, folder, blender, title=None):
         self.dir, self.blender = os.path.abspath(folder), blender
+        # The editor sends this back, so that a tab left open from another game can't save into this one
+        self.id = hashlib.sha1(os.path.realpath(self.dir).encode()).hexdigest()[:12]
         self.file = os.path.join(self.dir, "project.json")
         self.cache = os.path.join(self.dir, "cache")
         self.renders = os.path.join(self.dir, "renders")
@@ -199,7 +209,7 @@ class Game:
         self.proc = None
         self.job = {"id": 0, "state": "idle"}
         if not os.path.exists(self.file):
-            self.create()
+            self.create(title)
 
     # ---- project ----
     def blends(self):
@@ -209,12 +219,12 @@ class Game:
             found += [os.path.relpath(os.path.join(base, f), self.dir) for f in files if f.endswith(".blend")]
         return sorted(found)
 
-    def create(self):
+    def create(self, title=None):
         blends = self.blends()
         name = re.sub(r"^game-\d+-", "", os.path.basename(self.dir))
         project = {
             "format": 3, "rev": 0,
-            "title": name.replace("_", " ").replace("-", " ").title(),
+            "title": title or name.replace("_", " ").replace("-", " ").title(),
             "blend": blends[0] if blends else "",
             "defaultEye": 1.6,
             "quality": {"draft": {"width": 2048, "samples": 8}, "final": {"width": 4096, "samples": 32}},
@@ -553,7 +563,7 @@ class Game:
         if gone:
             raise UserError("Missing media files: %s." % ", ".join(sorted(gone)))
         game["credits"] = credits_for(game, assets, included, self.attributions())
-        slug = re.sub(r"[^a-z0-9]+", "_", game["title"].lower()).strip("_") or "game"
+        slug = file_slug(game["title"])
         path = os.path.join(self.dist, slug + ".game")
         with zipfile.ZipFile(path + ".partial", "w", zipfile.ZIP_STORED, strict_timestamps=False) as z:
             z.writestr("game.json", json.dumps(game, ensure_ascii=False))
@@ -562,7 +572,7 @@ class Game:
             for name in assets:
                 z.write(self.asset_path(name, included), "assets/" + name)
         os.replace(path + ".partial", path)
-        write_atomic(os.path.join(self.dist, "player.html"), standalone_player())
+        write_atomic(os.path.join(self.dist, "player.html"), standalone_player(slug + ".game"))
         return {"game": slug + ".game", "bytes": os.path.getsize(path), "folder": self.dist}
 
 
@@ -577,8 +587,9 @@ def position(node):
     return [node["x"], node["y"], node["floor"] + node["eye"]]
 
 
-def standalone_player():
-    """The player page with its scripts and styles folded in, so it is one file."""
+def standalone_player(game_file):
+    """The player page with its scripts and styles folded in, so it is one file.
+    It names the game to load when it is on a website."""
     folder = os.path.join(WEB, "player")
 
     def read(ref):
@@ -586,6 +597,7 @@ def standalone_player():
             return f.read()
 
     html = read("index.html")
+    html = html.replace('<meta name="pnc-game" content="">', '<meta name="pnc-game" content="%s">' % game_file)
     html = re.sub(r'<link rel="stylesheet" href="([^"]+)">', lambda m: "<style>\n%s</style>" % read(m[1]), html)
     html = re.sub(r'<script src="([^"]+)"></script>',
                   lambda m: "<script>\n%s</script>" % read(m[1]).replace("</script", "<\\/script"), html)
@@ -607,6 +619,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-PNC-Game", self.game.id)
         self.end_headers()
         self.wfile.write(body)
 
@@ -632,8 +645,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.handle_safely(self.post)
 
+    def same_game(self):
+        if self.headers.get("X-PNC-Game") != self.game.id:
+            raise UserError("This tab is out of date: the helper was restarted, and is editing %s. Reload the tab."
+                            % os.path.basename(self.game.dir), 409)
+
     def get(self, path):
         g = self.game
+        if path.startswith("/api/") and self.headers.get("X-PNC-Game"):  # not sent until the editor has been told it
+            self.same_game()
         if path == "/":
             self.send_response(302)
             self.send_header("Location", "/editor/index.html")
@@ -670,6 +690,7 @@ class Handler(BaseHTTPRequestHandler):
         g = self.game
         if self.headers.get("X-PNC") != "1":
             raise UserError("Forbidden", 403)
+        self.same_game()
         size = int(self.headers.get("Content-Length") or 0)
         if path == "/api/asset":  # the body is the file itself
             if not 0 <= size <= ASSET_LIMIT:
@@ -698,41 +719,99 @@ class Handler(BaseHTTPRequestHandler):
             raise UserError("Not found", 404)
 
 
-def choose_game(arg):
+def game_title(folder):
+    try:
+        with open(os.path.join(ROOT, folder, "project.json"), encoding="utf-8") as f:
+            return str(json.load(f)["title"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+def new_game(blender):
+    """Ask for a title, then make a game folder with a simple scene in it. Returns (folder, title)."""
+    while True:
+        title = "".join(c for c in input("Title of the new game: ") if c.isprintable()).strip()
+        if title:
+            break
+    slug = file_slug(title)[:50].rstrip("_")
+    taken = [int(m[1]) for m in (re.match(r"game-(\d+)", d) for d in os.listdir(ROOT)) if m]
+    folder = os.path.join(ROOT, "game-%03d-%s" % (max(taken, default=0) + 1, slug))
+    scenes = os.path.join(folder, "env_scene_src")
+    blend = os.path.join(scenes, slug + ".blend")
+    os.makedirs(scenes)
+    print("Making it, with a simple scene to start from...", flush=True)
+    problem = ""
+    try:
+        done = subprocess.run([blender, "--factory-startup", "-b", "--python-exit-code", "1", "-P",
+                               os.path.join(ENGINE, "blender", "new_scene.py"), "--", blend],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        if done.returncode or not os.path.isfile(blend):
+            problem = done.stdout[-1500:].strip() or "It stopped without saying why."
+    except OSError as e:
+        problem = str(e)
+    if problem:
+        for path in (scenes, folder):
+            try:
+                os.rmdir(path)  # only if empty
+            except OSError:
+                pass
+        sys.exit("Blender could not make the scene for the new game.\n" + problem)
+    print("\nMade %s\nIts scene is %s\nChange that in Blender whenever you like.\n" % (folder, blend))
+    return folder, title
+
+
+def choose_game(arg, blender):
+    """Returns (folder, title), where title is only for a game that is new."""
     if arg:
         if not os.path.isdir(arg):
-            sys.exit("No such folder: " + arg)
-        return arg
-    root = os.path.dirname(ENGINE)
-    games = sorted(d for d in os.listdir(root) if d.startswith("game-") and os.path.isdir(os.path.join(root, d)))
-    if not games:
-        sys.exit("No game folders found. Make one named like game-001-my_game with a .blend file inside.")
-    if len(games) == 1:
-        return os.path.join(root, games[0])
+            sys.exit("No such folder: %s\nStart again without naming one to make a new game." % arg)
+        return arg, None
+    games = sorted(d for d in os.listdir(ROOT) if d.startswith("game-") and os.path.isdir(os.path.join(ROOT, d)))
+    if os.path.isdir(os.path.join(ROOT, EXAMPLE)):
+        games.append(EXAMPLE)
+    print("Point-and-Click Creator\n\n  N  Start a new game")
     for i, name in enumerate(games, 1):
-        print("%3d  %s" % (i, name))
+        title = game_title(name)
+        print("%3d  %s" % (i, "%s (%s)" % (title, name) if title else name))
+    print()
     while True:
-        pick = input("Open which game? ")
+        pick = input("Type N or a number, then press Return: ").strip()
+        if pick.lower() == "n":
+            return new_game(blender)
         if pick.isdigit() and 1 <= int(pick) <= len(games):
-            return os.path.join(root, games[int(pick) - 1])
+            return os.path.join(ROOT, games[int(pick) - 1]), None
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("game", nargs="?")
+    ap.add_argument("game", nargs="?", help="a game folder; leave it out to choose or start one")
     ap.add_argument("--blender", default=os.environ.get("BLENDER", "blender"))
     ap.add_argument("--port", type=int, default=8360)
     ap.add_argument("--no-open", action="store_true")
     a = ap.parse_args()
-    Handler.game = game = Game(choose_game(a.game), a.blender)
+    # Take the port before asking anything, but don't answer on it until there is a game
+    server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler, bind_and_activate=False)
+    in_use = ("The editor is already open in another Terminal window. To work on another game, "
+              "press Ctrl-C in that window and then start again.\n(Or something else is using port %d: try --port %d.)"
+              % (a.port, a.port + 1))
+    try:
+        server.server_bind()
+    except OSError:
+        server.server_close()
+        sys.exit(in_use)
+    try:
+        folder, title = choose_game(a.game, a.blender)
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("\nStopped.")
+    Handler.game = game = Game(folder, a.blender, title)
     atexit.register(game.cancel)
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+        server.server_activate()
     except OSError:
-        sys.exit("Port %d is in use. The editor may already be open; otherwise try --port %d." % (a.port, a.port + 1))
+        sys.exit(in_use)
     server.daemon_threads = True
     url = "http://localhost:%d/" % a.port
-    print("Editing %s\nOpen %s   (press Ctrl-C here to stop)" % (game.dir, url), flush=True)
+    print("Editing %s\nOpen %s   (press Ctrl-C here to stop, or to switch games)" % (game.dir, url), flush=True)
     if not a.no_open:
         webbrowser.open(url)
     try:

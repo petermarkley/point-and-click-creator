@@ -1,30 +1,51 @@
-# Point-and-click creator
+# Point-and-Click Creator
 
 Build retro 360° point-and-click games from Blender scenes. Everything except
 rendering happens in the browser. Blender is the only thing you need installed.
 
+Copyright © 2026 Peter Markley and Katie Markley. Made with help from Claude Code.
+
 ## Start
 
-Double-click `start.command`, or run `./start.command [game-folder]`.
-The editor opens at http://localhost:8360. Keep the Terminal window open while you work.
+These steps are for macOS. Windows and Linux have not been tested.
+
+1. Install [Blender](https://www.blender.org/download/) into Applications. It is tested with Blender 4.5.
+2. Get this repository: use `git clone`, or **Code > Download ZIP** on GitHub and unzip it.
+3. Double-click `start.command`. If you downloaded the ZIP, macOS may refuse the first time. Then
+   Control-click it and choose **Open**, or on macOS 15 and later go to
+   **System Settings > Privacy & Security** and click **Open Anyway**.
+4. A Terminal window asks what to open. Type **N** and a title to start a new game, or a number to open
+   one you have. The editor opens in your browser at http://localhost:8360.
+
+Keep the Terminal window open while you work. To switch games, press Ctrl-C in it, then start again.
+`./start.command example_game` opens a game without asking.
 
 If Blender is not in `/Applications`, set the `BLENDER` environment variable to its executable.
 
+`example_game` is a finished game to learn from. Its renders are not in the repository, so use
+**Render all drafts** before **Build and play**. That took 75 minutes on an old laptop without a GPU.
+
 ## Make a game
 
-1. Make a folder named like `game-002-my_game` with a `.blend` file anywhere inside it.
-   A new game starts with background music, a footstep sound, a fanfare for winning and a footprints cursor.
-   Change them under **Media**.
+1. Start a new game as above. It gets a folder like `game-001-my_game`, with a simple scene in its
+   `env_scene_src/` folder, and starts with background music, a footstep sound, a fanfare for winning
+   and a footprints cursor (change those under **Media**).
+   - **To change the scene**, edit that `.blend` in Blender and save it. Back in the editor, click
+     **Update preview** in the project panel (shown when no node is selected).
+   - **To use a scene you already have**, save a copy anywhere in the game's folder (pack its textures
+     first with **File > External Data > Pack Resources**). Back in the editor, choose it as the
+     **Scene file** in the project panel, then click **Update preview**.
 2. **Add node**, then click the map. The node stands on the surface you see. Lower
    **Cut away above** to see and place nodes indoors or underground.
 3. **Connect**, then click two nodes. Each gets a click zone leading to the other.
    A dashed red line means something solid is in between.
 4. Double-click a node to look around from it.
 5. Add or reshape click zones in the node view (see below).
-6. **Render all drafts** while working, and **Render all finals** when the layout is settled.
+6. Give the game a way to win: draw a zone on the goal, then set **Then** to **Win the game** under **When clicked**.
+7. **Render all drafts** while working, and **Render all finals** when the layout is settled.
    They render every node that has no up-to-date image. Moving a node makes its own renders
    out of date; editing the `.blend` makes all of them out of date.
-7. **Build and play** writes the game to `dist/` and opens it.
+8. **Build and play** writes the game to `dist/` and opens it.
 
 Keys in the overhead view: V select, N add node, C connect, F fit, Delete, Cmd/Ctrl-Z undo.
 
@@ -125,16 +146,28 @@ that folder's `meta.json`, and come back to the editor. Media shows any problem 
 
 ## Deliver a game
 
-`dist/` holds two files:
+1. **Render all finals**, then **Build and play**. The game's `dist/` folder now holds two files:
+   - `my_game.game`: the whole game. It is a plain zip of `game.json`, images and the assets it uses.
+   - `player.html`: the player, set to load that game.
+2. Upload both, with the `.game` file's name unchanged, to the same folder of any website that serves plain files.
+3. Link to `player.html`. The game loads by itself.
 
-- `my_game.game`: the whole game. It is a plain zip of `game.json`, images and the assets it uses.
-- `player.html`: the player. The same file plays any game.
+After changing the game, build again and upload both files again.
+
+- **A tidier address:** rename `player.html` to `index.html`, and link to the folder, ending in `/`.
+- **Inside another page:** `<iframe src="my_game/player.html" width="960" height="600"></iframe>`
+- **Several games:** give each its own folder. Or share one player and name the game in the link:
+  `player.html?game=other_game.game`.
+- **From disk:** browsers don't let a page opened from disk read the file beside it, so whoever
+  double-clicks `player.html` has to choose the `.game` file. This doesn't happen on a website.
+- **"The game file could not be downloaded":** check that the `.game` file is in the same folder with
+  the same name, capitals included. A few servers refuse file types they don't know, and need `.game`
+  added as `application/octet-stream`.
 
 The player saves progress in the browser as it goes, for each game title, and offers to continue
 next time. Winning clears it.
 
-Players can open `player.html` from disk and choose the `.game` file. On a website, put both
-in one folder and link to `player.html?game=my_game.game`.
+The bottom of every game's credits has a line crediting Point-and-Click Creator.
 
 ## In a game folder
 
@@ -150,7 +183,8 @@ in one folder and link to `player.html?game=my_game.game`.
 
 - `engine/server.py`: local helper. Saves the project, runs Blender, packages games. Python standard library only.
 - `default_assets/`: media included for every game, with license and credit information.
-- `engine/blender/`: scripts run inside Blender to export the preview and render panoramas. They never save the `.blend`.
+- `engine/blender/`: scripts run inside Blender to export the preview and render panoramas, which never save
+  the `.blend`, and to make a new game's first scene.
 - `engine/web/shared/`: spherical geometry, the panorama renderer, game logic and media, used by both editor and player.
 - `engine/web/editor/`, `engine/web/player/`: plain JavaScript and WebGL 2, no build step.
 

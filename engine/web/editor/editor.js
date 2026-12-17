@@ -40,13 +40,19 @@
     return p;
   }
 
+  // Not before 2026, whatever the computer's clock says
+  document.querySelector("#software .year").textContent = Math.max(2026, new Date().getFullYear());
+
   // ---------- talking to the helper ----------
+  let gameId = ""; // which game this tab is editing, as the helper first said
   async function api(path, body) {
     let r;
     try {
       const raw = body instanceof Blob; // an imported file is sent as it is
-      r = await fetch("/api/" + path, body === undefined ? {} : { method: "POST",
-        headers: { "X-PNC": "1", "Content-Type": raw ? "application/octet-stream" : "application/json" }, body: raw ? body : JSON.stringify(body) });
+      const which = gameId ? { "X-PNC-Game": gameId } : {};
+      r = await fetch("/api/" + path, body === undefined ? { headers: which } : { method: "POST",
+        headers: { ...which, "X-PNC": "1", "Content-Type": raw ? "application/octet-stream" : "application/json" }, body: raw ? body : JSON.stringify(body) });
+      gameId = gameId || r.headers.get("X-PNC-Game") || "";
     } catch (e) {
       throw new Error("The local helper is not responding. Is its Terminal window still open?");
     }
@@ -1227,7 +1233,7 @@
   const assetInfo = (name) => (status.assets || []).find((k) => k.name === name) || null;
   const assetLabel = (name) => (assetInfo(name) || {}).title || name;
   const OLD_HELPER = "The helper is from an older version. Close its Terminal window and start it again.";
-  const oldHelper = () => !(status.helper >= 2); // HELPER_VERSION in server.py
+  const oldHelper = () => !(status.helper >= 3); // HELPER_VERSION in server.py
   function assetUrl(name) {
     const info = assetInfo(name);
     return info && `/assets/${name.split("/").map(encodeURIComponent).join("/")}?v=${info.time}-${info.bytes}`;
@@ -1564,9 +1570,9 @@
       numberField("Eye height", project.defaultEye, (v) => { project.defaultEye = v; }, { min: 0.01 }),
       status.problem && el("p", { className: "bad", textContent: status.problem }),
     ];
-    if (scene && !status.sceneReady && !status.problem) out.push(
-      el("p", { className: "bad", textContent: "The Blender scene has changed since this preview was made." }),
-      button("Update preview", exportScene, { disabled: busy }));
+    if (!status.sceneReady && !status.problem) out.push(
+      el("p", { className: "bad", textContent: scene ? "The Blender scene has changed since this preview was made." : "This scene has no preview yet." }),
+      button(scene ? "Update preview" : "Make preview", exportScene, { disabled: busy }));
     out.push(el("h3", { textContent: "Nodes" }));
     for (const n of project.nodes) out.push(el("div", { className: "row" },
       button(n.name, () => { selected = n.id; refresh(); }, { className: "name" }), renderTag(n)));

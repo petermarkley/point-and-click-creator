@@ -9,6 +9,8 @@
   // live: from Begin until another game is opened, so also on the score page. Music plays while it holds.
   // speech: the text on screen, as {ready, timers, after}.
   let live = false, speech = null, icons = new Map(), cursors = new Map(), cursorNow = "";
+  // Not before 2026, whatever the player's clock says
+  document.querySelector("#software .year").textContent = Math.max(2026, new Date().getFullYear());
   const sound = new PNC.Sound(async (file) => (await pack.blob("assets/" + file)).arrayBuffer());
 
   function draw() {
@@ -231,7 +233,7 @@
     $("statement").textContent = statement;
     $("statement").hidden = !statement;
     $("credit-groups").replaceChildren(...groups.map((g) => make("div", "", make("h3", g.heading), make("ul", "", ...g.items.map(line)))));
-    $("credits").hidden = !statement && !groups.length;
+    $("credits").hidden = false; // the creator's own notice is always at the bottom
   }
   function quiet() {
     live = false;
@@ -370,13 +372,16 @@
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) open(e.dataTransfer.files[0]); });
 
-  // player.html?game=my_game.game loads straight away when hosted on a website
-  const url = new URLSearchParams(location.search).get("game");
+  // On a website the game loads straight away: the one the page was built with, or player.html?game=other.game.
+  // A page opened from disk may not fetch files, so there the player chooses it.
+  const builtWith = document.querySelector('meta[name="pnc-game"]').content, fromDisk = location.protocol === "file:";
+  const url = new URLSearchParams(location.search).get("game") || (fromDisk ? "" : builtWith);
+  if (!url && builtWith) $("message").textContent = `Choose ${builtWith}, or drop it here.`;
   if (url) {
     $("title").textContent = "Loading";
     $("message").textContent = "";
     $("open").hidden = true;
-    fetch(url).then((r) => {
+    fetch(url, { cache: "no-cache" }).then((r) => { // no-cache: check for a newer build
       if (!r.ok) throw new Error("The game file was not found.");
       return r.arrayBuffer(); // not r.blob(): Chrome can fail that above 10 MB when the disk is nearly full
     }).then((data) => open(new Blob([data])), () => fail(new Error("The game file could not be downloaded. You can choose a copy from your computer instead.")));

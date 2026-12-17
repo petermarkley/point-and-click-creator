@@ -30,6 +30,7 @@ body { font: 17px/1.5 Palatino, "Palatino Linotype", "Book Antiqua", Georgia, se
 #credits a:hover { text-decoration-color: currentColor; }
 #credits a:focus-visible { outline: 2px solid #e9e4d6; outline-offset: 2px; }
 #credits small { margin-left: .6em; color: #a9a593; font-size: 12px; white-space: nowrap; }
+#software { margin: 12px auto 0; max-width: none; font-size: 12px; text-wrap: balance; }
 #credit-groups { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 40px; }
 #credit-groups > div { max-width: 100%; }
 #credits ul { list-style: none; margin: 0; padding: 0; }
