@@ -6,6 +6,10 @@
   let pano, pack, game, here = null, moving = false, queued = false;
   let state = {}, started = 0, mouse = null, hovered = null, playing = false;
   const images = new Map(); // render key -> Promise of its bitmap, for this node and its neighbours
+  // live: from Begin until another game is opened, so also on the score page. Music plays while it holds.
+  // speech: the text on screen, as {ready, timers, after}.
+  let live = false, speech = null, icons = new Map(), cursors = new Map(), cursorNow = "";
+  const sound = new PNC.Sound(async (file) => (await pack.blob("assets/" + file)).arrayBuffer());
 
   function draw() {
     if (queued) return;
@@ -51,6 +55,9 @@
     try {
       pano.show(await load(imageOf(node)));
       here = id;
+      PNC.fillHud($("icons"), $("values"), game, state, (file) => icons.get(file));
+      $("hud").hidden = false;
+      if (live) tune();
       if (yaw !== undefined) { cam.yaw = yaw; cam.pitch = pitch; }
     } finally {
       moving = false;
@@ -69,24 +76,78 @@
     keep.forEach((key) => load(key).catch(() => {}));
   }
 
+  // Music for where the player is now, and whatever the next click could need, ready to start at once
+  function tune() {
+    const node = game.nodes[here];
+    sound.setMusic(PNC.musicFor(game, node, state));
+    const effects = new Set(), tracks = new Set();
+    for (const z of node.zones) {
+      for (const a of z.actions) effects.add(PNC.clickSound(game, here, a));
+      const a = PNC.outcome(z, state);
+      if (!a) continue;
+      const track = PNC.musicFor(game, game.nodes[a.go || here], PNC.apply(a.set, state, game.variables));
+      if (track && track !== sound.wanted && tracks.size < 2) tracks.add(track); // two at most: they are big
+    }
+    sound.keep([...effects, ...tracks]);
+  }
+
+  // ----- speech box. While it shows it has the clicks; looking around still works.
+  function say(text, after) {
+    const { min, max } = PNC.textTimes(text), box = $("speech"), said = { ready: false, timers: [], after };
+    speech = said;
+    box.textContent = text.text;
+    box.hidden = false;
+    box.scrollTop = 0;
+    fitSpeech();
+    said.timers.push(setTimeout(() => { said.ready = true; hover(); }, min * 1000));
+    if (max !== null) said.timers.push(setTimeout(hush, max * 1000));
+    hover();
+  }
+  // Text too long for the box can be scrolled, so then the box takes the mouse
+  function fitSpeech() {
+    const box = $("speech");
+    box.classList.toggle("long", box.scrollHeight > box.clientHeight + 1);
+  }
+  function clearSpeech() {
+    if (!speech) return;
+    speech.timers.forEach(clearTimeout);
+    speech = null;
+    $("speech").hidden = true;
+  }
+  function hush() {
+    const after = speech && speech.after;
+    clearSpeech();
+    if (after) after();
+    hover();
+  }
+
   // The frontmost zone under a point that does something now
   const zoneUnder = (x, y) =>
     PNC.zoneAt(PNC.screenToDir(cam, x, y, canvas.clientWidth, canvas.clientHeight), game.nodes[here].zones.filter((z) => PNC.outcome(z, state)));
   function hover() {
-    const z = mouse && here && !moving && $("cover").hidden ? zoneUnder(...mouse) : null;
-    if (!moving) canvas.className = z ? "zone" : "";
+    const z = mouse && here && !moving && !speech && $("cover").hidden ? zoneUnder(...mouse) : null;
+    if (!moving) canvas.className = z ? "zone" : speech && speech.ready ? "ready" : "";
+    const file = z ? PNC.cursorFor(game, PNC.outcome(z, state)) : "";
+    if (file !== cursorNow) { cursorNow = file; PNC.setCursor(canvas, cursors.get(file)); }
     if (z !== hovered) { hovered = z; draw(); }
   }
 
   function click(x, y) {
+    if (speech) { if (speech.ready) hush(); return; }
     const zone = !moving && zoneUnder(x, y);
     if (!zone) return;
-    const a = PNC.outcome(zone, state);
+    const a = PNC.outcome(zone, state), playedFor = Date.now() - started, inGame = game;
+    sound.play(PNC.clickSound(game, here, a));
     state = PNC.apply(a.set, state, game.variables);
-    if (a.win) return win();
-    save();
-    if (a.go) enter(a.go, PNC.arrivalYaw(game.nodes[here].position, game.nodes[a.go].position, cam.yaw), 0).catch(fail);
-    else enter(here).catch(fail); // a variable may have changed what this node looks like
+    if (a.win) {
+      playing = false; // the clock stops at the winning click
+      if (!a.text) return win(playedFor);
+    } else save();
+    const shown = a.go ? enter(a.go, PNC.arrivalYaw(game.nodes[here].position, game.nodes[a.go].position, cam.yaw), 0)
+      : enter(here); // a variable may have changed what this node looks like
+    shown.then(() => {
+      if (a.text && game === inGame) say(a.text, a.win ? () => win(playedFor) : null);
+    }).catch(fail);
   }
 
   // ----- saved progress, kept in this browser for each game title
@@ -111,9 +172,10 @@
     const t = Math.round(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = String(t % 60).padStart(2, "0");
     return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
   }
-  function win() {
-    const time = Date.now() - started, score = $("score");
+  function win(time) {
+    const score = $("score");
     playing = false;
+    sound.setMusic(PNC.musicFor(game, game.nodes[here], state));
     forget();
     score.replaceChildren();
     const line = (name, value) => score.append(Object.assign(document.createElement("dt"), { textContent: name }), Object.assign(document.createElement("dd"), { textContent: value }));
@@ -125,12 +187,15 @@
     score.hidden = false;
     $("again").hidden = false;
     $("cover").hidden = false;
+    $("cover").scrollTop = 0;
     hover();
     $("again").focus();
   }
   // Start over, or carry on from saved progress
   async function begin(progress) {
     playing = false;
+    live = true;
+    clearSpeech();
     if (progress) {
       state = progress.state;
       await enter(progress.node, progress.yaw, progress.pitch);
@@ -147,7 +212,35 @@
     hover();
   }
 
+  // At the bottom of the start and score pages
+  function showCredits() {
+    const make = (tag, textContent, ...children) => {
+      const e = Object.assign(document.createElement(tag), { textContent });
+      e.append(...children);
+      return e;
+    };
+    // A game file can come from anyone, so only web addresses become links
+    const linked = (text, url) => (text && /^https?:\/\//i.test(url || "")
+      ? Object.assign(make("a", text), { href: url, target: "_blank", rel: "noopener noreferrer" }) : text);
+    const line = (k) => {
+      const li = make("li", "", ...(k.author && k.title ? [k.author, " – ", linked(k.title, k.url)] : [linked(k.title || k.author, k.url)]));
+      if (k.license) li.append(make("small", "", linked(k.license, k.licenseUrl), k.edited ? ", edited" : ""));
+      return li;
+    };
+    const statement = game.creditsStatement || "", groups = (game.credits || []).filter((g) => g.items.length);
+    $("statement").textContent = statement;
+    $("statement").hidden = !statement;
+    $("credit-groups").replaceChildren(...groups.map((g) => make("div", "", make("h3", g.heading), make("ul", "", ...g.items.map(line)))));
+    $("credits").hidden = !statement && !groups.length;
+  }
+  function quiet() {
+    live = false;
+    clearSpeech();
+    sound.stop();
+    $("hud").hidden = $("mute").hidden = $("credits").hidden = true;
+  }
   function fail(e) {
+    quiet();
     $("cover").hidden = false;
     $("title").textContent = "This game could not be opened";
     $("message").textContent = e.message;
@@ -167,6 +260,35 @@
     return Object.assign(g, { format: 3, variables: [], rules: {}, ending: "The end" });
   }
 
+  // The HUD and cursor images, made ready before the game shows
+  async function loadPictures() {
+    const decoded = new Map(), nextIcons = new Map(), nextCursors = new Map();
+    const picture = (file) => {
+      if (!decoded.has(file)) {
+        const ext = file.split(".").pop().toLowerCase();
+        decoded.set(file, pack.blob("assets/" + file, "image/" + (ext === "jpg" ? "jpeg" : ext)).then(PNC.still).catch((e) => {
+          console.warn(`Could not show ${file}:`, e);
+          return null;
+        }));
+      }
+      return decoded.get(file);
+    };
+    for (const file of new Set((game.hud || []).map((k) => k.image).filter(Boolean))) {
+      let image = await picture(file);
+      if (!image) continue;
+      if (image.height > 256) image = PNC.resized(image, Math.max(1, Math.round((image.width * 256) / image.height)), 256);
+      nextIcons.set(file, image.toDataURL());
+    }
+    for (const file of PNC.cursorFiles(game, Object.values(game.nodes))) {
+      const image = await picture(file);
+      if (image) nextCursors.set(file, PNC.cursorStyles(image, (game.hotspots || {})[file]));
+    }
+    icons = nextIcons;
+    cursors = nextCursors;
+    cursorNow = "";
+    PNC.setCursor(canvas, null);
+  }
+
   async function open(blob) {
     try {
       pack = await PNC.openPackage(blob);
@@ -175,14 +297,20 @@
       images.clear();
       here = null;
       playing = false;
+      quiet();
+      $("cover").hidden = false; // a game can be dropped onto one being played
+      await loadPictures();
+      $("mute").hidden = !(game.assets || []).some((file) => PNC.AUDIO_FILE.test(file));
       const progress = saved();
       document.title = $("title").textContent = game.title;
+      showCredits();
+      $("cover").scrollTop = 0;
       $("message").textContent = progress ? `You have a game in progress (${clock(progress.elapsed)} so far).` : "Drag to look around. Click to move.";
       $("open").hidden = $("again").hidden = $("score").hidden = true;
       $("begin").hidden = false;
       $("begin").textContent = progress ? "Start over" : "Begin";
       $("resume").hidden = !progress;
-      $("resume").onclick = () => begin(progress).catch(fail);
+      $("resume").onclick = () => { sound.wake(); begin(progress).catch(fail); };
       (progress ? $("resume") : $("begin")).focus();
       cam.fov = 70 * PNC.DEG;
       state = progress ? progress.state : PNC.initialState(game.variables);
@@ -190,6 +318,17 @@
       else await enter(game.start.node, game.start.yaw, game.start.pitch);
     } catch (e) { fail(e); }
   }
+
+  function showMuted(on) {
+    sound.mute(on);
+    $("mute").textContent = on ? "Sound off" : "Sound on";
+    $("mute").setAttribute("aria-label", on ? "Turn sound on" : "Turn sound off");
+  }
+  try { showMuted(localStorage.getItem("pnc-muted") === "1"); } catch (e) { showMuted(false); }
+  $("mute").addEventListener("click", () => {
+    showMuted(!sound.muted);
+    try { localStorage.setItem("pnc-muted", sound.muted ? "1" : "0"); } catch (e) { /* as for saving */ }
+  });
 
   if (!gl) return fail(new Error(PNC.NO_WEBGL));
   pano = new PNC.Pano(gl);
@@ -211,15 +350,22 @@
     hover,
     click,
   });
-  window.addEventListener("resize", () => pano && draw());
+  window.addEventListener("resize", () => {
+    if (pano) draw();
+    if (speech) fitSpeech();
+  });
+  $("speech").addEventListener("click", () => { if (speech && speech.ready) hush(); });
+  // Browsers only allow sound from a click, and may suspend it again later
+  window.addEventListener("pointerup", () => { if (live) sound.wake(); }, true);
   $("begin").addEventListener("click", () => {
+    sound.wake(); // before confirm(), which can use up the click
     if ($("begin").textContent === "Start over" && !confirm("Start over? Your progress in this game will be lost.")) return;
     begin().catch(fail);
   });
   // remember which way the player was facing when they leave
   window.addEventListener("pagehide", save);
   document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
-  $("again").addEventListener("click", () => begin().catch(fail));
+  $("again").addEventListener("click", () => { sound.wake(); begin().catch(fail); });
   $("file").addEventListener("change", (e) => e.target.files[0] && open(e.target.files[0]));
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) open(e.dataTransfer.files[0]); });
@@ -232,7 +378,7 @@
     $("open").hidden = true;
     fetch(url).then((r) => {
       if (!r.ok) throw new Error("The game file was not found.");
-      return r.blob();
-    }).then(open, () => fail(new Error("The game file could not be downloaded. You can choose a copy from your computer instead.")));
+      return r.arrayBuffer(); // not r.blob(): Chrome can fail that above 10 MB when the disk is nearly full
+    }).then((data) => open(new Blob([data])), () => fail(new Error("The game file could not be downloaded. You can choose a copy from your computer instead.")));
   }
 })();

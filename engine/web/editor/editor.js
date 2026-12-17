@@ -12,6 +12,8 @@
   let zoneTool = "select", sketch = [], tracing = null, corner = null, nodeMouse = null;
   // Side panel for game logic: the list, or one variable or rule
   let logicOpen = false, selectedVar = null, selectedRule = null;
+  // Side panel for media: {} the list, {icon: id} or {area: id} one thing in it
+  let mediaAt = null;
   // Variable values used to show nodes and zones in the editor, as if playing. Not saved.
   let testState = {};
   let cut = Infinity, pointer = null;
@@ -21,6 +23,8 @@
   const nodeById = (id) => project.nodes.find((n) => n.id === id) || null;
   const varById = (id) => project.variables.find((v) => v.id === id) || null;
   const ruleById = (id) => project.rules.find((r) => r.id === id) || null;
+  const iconById = (id) => (project.hud || []).find((k) => k.id === id) || null;
+  const areaById = (id) => (project.areas || []).find((k) => k.id === id) || null;
   const current = () => nodeById(selected);
   const fmt = (v) => String(Math.round(v * 100) / 100);
 
@@ -40,7 +44,9 @@
   async function api(path, body) {
     let r;
     try {
-      r = await fetch("/api/" + path, body === undefined ? {} : { method: "POST", headers: { "X-PNC": "1", "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const raw = body instanceof Blob; // an imported file is sent as it is
+      r = await fetch("/api/" + path, body === undefined ? {} : { method: "POST",
+        headers: { "X-PNC": "1", "Content-Type": raw ? "application/octet-stream" : "application/json" }, body: raw ? body : JSON.stringify(body) });
     } catch (e) {
       throw new Error("The local helper is not responding. Is its Terminal window still open?");
     }
@@ -48,6 +54,8 @@
     if (!r.ok) throw new Error(data.error || "Something went wrong.");
     return data;
   }
+  // Not response.blob(): Chrome can fail that above 10 MB when the disk is nearly full
+  const blobOf = async (response) => new Blob([await response.arrayBuffer()]);
   let toastTimer;
   function toast(text) {
     $("toast").textContent = text;
@@ -61,19 +69,20 @@
   const undoStack = [];
   let dirty = false, saveTimer = null, saving = Promise.resolve();
 
-  function commit(fn) {
+  // quiet: leave the panel as it is, so that a click on its way to a button or field still lands
+  function commit(fn, quiet) {
     const before = JSON.stringify(project);
     fn();
-    if (JSON.stringify(project) !== before) { undoStack.push(before); changed(); }
+    if (JSON.stringify(project) !== before) { undoStack.push(before); changed(quiet); }
   }
-  function changed() {
+  function changed(quiet) {
     updatePlans();
     if (undoStack.length > 100) undoStack.shift();
     dirty = true;
     $("saved").textContent = "Saving";
     clearTimeout(saveTimer);
     saveTimer = setTimeout(guard(flush), 400);
-    refresh();
+    refresh(quiet, quiet);
   }
   function flush() {
     clearTimeout(saveTimer);
@@ -187,7 +196,7 @@
   // Nodes a zone can lead to: where it points, and where its actions go
   const goesTo = (z) => [z.shape.toward, ...z.actions.map((a) => a.go)].filter(Boolean);
   const leads = (a, b) => a.zones.find((z) => goesTo(z).includes(b.id));
-  const does = (a) => !!(a.go || a.win || a.set.length);
+  const does = PNC.does;
   function connect(a, b) {
     if (a === b) return;
     if (leads(a, b) && leads(b, a)) return toast(`${a.name} and ${b.name} are already connected.`);
@@ -200,12 +209,14 @@
     commit(() => {
       a.zones = a.zones.filter((z) => !goesTo(z).includes(b.id));
       b.zones = b.zones.filter((z) => !goesTo(z).includes(a.id));
+      setFootstep(a, b, undefined);
     });
     selectedZone = null;
   }
   function removeNode(node) {
     commit(() => {
       project.nodes = project.nodes.filter((n) => n !== node);
+      if (project.footsteps) project.footsteps = project.footsteps.filter((k) => !k.between.includes(node.id));
       for (const n of project.nodes) {
         n.zones = n.zones.filter((z) => z.shape.toward !== node.id);
         for (const z of n.zones) for (const a of z.actions) if (a.go === node.id) a.go = null; // keep hand-drawn outlines
@@ -385,6 +396,9 @@
     const out = [];
     for (const r of project.rules) if (r.when.some(test)) out.push(`Rule "${r.name}"`);
     for (const n of project.nodes) for (const z of zonesOf(n)) if (z.zone.actions.some((a) => a.when.some(test) || a.set.some(test))) out.push(`${n.name}: ${z.name}`);
+    for (const k of project.hud || []) if (k.when.some(test)) out.push(`HUD icon "${k.name}"`);
+    if ((project.music || []).some((t) => t.when.some(test))) out.push("The game's music");
+    for (const k of project.areas || []) if (k.tracks.some((t) => t.when.some(test))) out.push(`Music for "${k.name}"`);
     return out;
   }
 
@@ -454,6 +468,8 @@
     for (const v of vars) if (!project.nodes.some((n) => n.zones.some((z) => z.actions.some((a) => a.set.some((c) => c.v === v.id)))))
       note(`Nothing changes "${v.name}", so it always stays ${v.type === "bool" ? String(v.initial) : PNC.showValue(v, v.initial)}.`);
     for (const r of project.rules) if (!r.objects.length && !r.collections.length) note(`Rule "${r.name}" has no objects.`);
+    for (const k of project.hud || []) if (!k.image) note(`HUD icon "${k.name}" has no image, so it is left out of the game.`);
+    if (status.assets) for (const name of gameMedia().assets) if (!assetInfo(name)) problem(`${name} is missing.`);
     for (const n of project.nodes) for (const z of zonesOf(n)) if (!z.does) note(`${n.name}: "${z.name}" does nothing, so it is left out of the game.`, { node: n.id, zone: z.id });
     return { results: out, situations: seen.size, complete };
   }
@@ -462,7 +478,7 @@
     if (r.state) testState = { ...r.state };
     selected = r.node;
     if (view !== "node") setView("node"); else { resetZoneTools(); showPano(); }
-    closeLogic();
+    closePanels();
     if (r.zone) selectZone(r.zone, true); else refresh();
   }
   function checksSection() {
@@ -479,6 +495,20 @@
   }
 
   // ---------- packaging ----------
+  // The media part of game.json, without what the game can never use
+  function gameMedia() {
+    const used = new Set(project.nodes.map((n) => n.music));
+    const joined = ([a, b]) => { const p = nodeById(a), q = nodeById(b); return !!(p && q && (leads(p, q) || leads(q, p))); };
+    const out = {
+      footstep: project.footstep || "", winSound: project.winSound || "", creditsStatement: project.creditsStatement || "",
+      footsteps: (project.footsteps || []).filter((k) => joined(k.between)),
+      music: project.music || [], areas: (project.areas || []).filter((k) => used.has(k.id)),
+      hud: (project.hud || []).filter((k) => k.image), hudSize: project.hudSize || PNC.HUD_SIZE,
+      cursors: project.cursors || {}, hotspots: project.hotspots || {},
+    };
+    out.assets = PNC.assetsUsed(out, project.nodes.map((n) => ({ zones: n.zones.filter((z) => z.actions.some(does)) })));
+    return out;
+  }
   const build = guard(async () => {
     const tab = window.open("", "pnc-player"); // must open during the click or it counts as a pop-up
     try {
@@ -497,15 +527,24 @@
         // zones that can never do anything are left out
         const zones = zonesOf(n).filter((z) => z.does).map((z) => ({ polygon: z.polygon, actions: z.zone.actions }));
         nodes[n.id] = { position: PNC.position(n), lit: (n.plan && n.plan.lit) || [], images, zones };
+        if (n.music) nodes[n.id].music = n.music;
       }
       if (unrendered.length) throw new Error(`Render these first: ${unrendered.join(", ")}.`);
+      const media = gameMedia();
+      if (oldHelper()) throw new Error(OLD_HELPER);
+      if (media.assets.length) {
+        const gone = media.assets.filter((name) => !assetInfo(name));
+        if (gone.length) throw new Error(`Missing media files: ${gone.join(", ")}.`);
+      }
+      const wav = media.assets.filter((name) => /\.wav$/i.test(name)).reduce((sum, name) => sum + assetInfo(name).bytes, 0);
       const out = await api("build", {
         format: 3, title: project.title, ending: project.ending, start: project.start, variables: project.variables,
-        rules: Object.fromEntries(project.rules.map((r) => [r.id, r.when])), nodes,
+        rules: Object.fromEntries(project.rules.map((r) => [r.id, r.when])), nodes, ...media,
       });
       checks = checkGame();
       const problems = checks.results.filter((r) => r.level === "problem").length;
       toast(`Built ${out.game} (${(out.bytes / 1e6).toFixed(1)} MB)` + (drafts ? `, using draft images for ${drafts} of ${total} renders.` : ".")
+        + (wav > 5e6 ? ` WAV files make up ${(wav / 1e6).toFixed(0)} MB of it. As MP3s they would be far smaller.` : "")
         + (problems ? ` The checks found ${problems} problem${problems > 1 ? "s" : ""}: see Logic.` : ""));
       if (tab) tab.location.href = "/dist/player.html?game=" + encodeURIComponent(out.game);
     } catch (e) {
@@ -663,7 +702,7 @@
     try {
       const res = await fetch(`/renders/${key}/pano.jpg`);
       if (!res.ok) throw new Error("A rendered image is missing.");
-      const image = await pano.decode(await res.blob());
+      const image = await pano.decode(await blobOf(res));
       if (key === wantedKey && key !== shownKey) { pano.show(image); shownKey = key; redraw(); }
       image.close();
     } catch (e) { toast(e.message); }
@@ -702,7 +741,7 @@
     refresh();
   }
   function selectZone(id, look) {
-    if (id) closeLogic();
+    if (id) closePanels();
     selectedZone = id;
     corner = null;
     const z = look && zonesOf(current()).find((k) => k.id === id);
@@ -839,9 +878,45 @@
   // Click a zone as the player would, in the test state
   function perform(z) {
     if (!z.now) return toast("This zone is off in the test state.");
-    testState = PNC.apply(z.now.set, testValues(), project.variables);
-    if (z.now.win) toast("Here the player wins and sees the score page.");
-    if (z.now.go) goTo(z.now.go); else { refresh(); showPano(); }
+    const a = z.now, effect = PNC.clickSound(project, selected, a);
+    if (effect) {
+      stopAudition();
+      speaker.wake();
+      speaker.play(effect);
+    }
+    testState = PNC.apply(a.set, testValues(), project.variables);
+    const said = [a.text && `“${a.text.text}”`, a.win && "Here the player wins and sees the score page."].filter(Boolean);
+    if (said.length) toast(said.join("\n"));
+    if (a.go) goTo(a.go); else { refresh(); showPano(); }
+  }
+  // The speech box's text and timing. It commits quietly, since people click straight on from typing.
+  function textEditor(a) {
+    const times = PNC.textTimes(a.text || {});
+    const words = el("textarea", { value: a.text ? a.text.text : "", placeholder: "Nothing", rows: 2 });
+    words.setAttribute("aria-label", "Text to show");
+    const least = el("input", { type: "number", min: 0, step: "any", value: times.min });
+    const most = el("input", { type: "number", min: 0, step: "any", value: times.max ?? "", placeholder: "never", title: "Leave empty to wait for a click" });
+    least.setAttribute("aria-label", "Seconds before a click can dismiss the text");
+    most.setAttribute("aria-label", "Seconds until the text goes away by itself");
+    const row = el("div", { className: "times", hidden: !a.text },
+      el("span", { textContent: "A click dismisses it after" }), least, el("span", { textContent: "s" }),
+      el("span", { textContent: "It goes by itself after" }), most, el("span", { textContent: "s" }));
+    const store = () => {
+      const text = words.value.trim();
+      times.min = Number.isFinite(least.valueAsNumber) ? Math.max(0, least.valueAsNumber) : PNC.TEXT_MIN;
+      times.max = most.value === "" ? null : Math.max(times.min, most.valueAsNumber || 0);
+      least.value = times.min;
+      most.value = times.max ?? "";
+      commit(() => {
+        if (!text) { delete a.text; return; }
+        a.text = { text };
+        if (times.min !== PNC.TEXT_MIN) a.text.min = times.min;
+        if (times.max !== PNC.TEXT_MAX) a.text.max = times.max;
+      }, true);
+    };
+    words.oninput = () => { row.hidden = !words.value.trim(); };
+    words.onchange = least.onchange = most.onchange = store;
+    return [words, row];
   }
   function outcomesEditor(n, zone, z) {
     const many = zone.actions.length > 1, out = [el("h3", { textContent: "When clicked" })];
@@ -862,7 +937,17 @@
           many && button("×", () => commit(() => zone.actions.splice(i, 1)), { className: "remove", title: "Remove this outcome" })),
         el("div", { className: "sub", textContent: "If" }), testsEditor(a.when, "Always."),
         el("div", { className: "sub", textContent: "Change" }), changesEditor(a.set),
-        el("div", { className: "sub", textContent: "Then" }), then));
+        el("div", { className: "sub", textContent: "Then" }), then,
+        el("div", { className: "sub", textContent: "Say" }), ...textEditor(a),
+        el("div", { className: "sub", textContent: "Sound and cursor" }),
+        fileField("Sound", "sound", a.sound, (v) => setOptional(a, "sound", a.go || a.win ? v : v || undefined),
+          { none: a.go || a.win ? "Silent" : "None",
+            inherit: a.win ? `Winning (${assetLabel(project.winSound || "") || "none"})`
+              : a.go ? `Footstep (${assetLabel(PNC.footstep(project, n.id, a.go)) || "none"})` : null }),
+        fileField("Cursor", "image", a.cursor, (v) => setOptional(a, "cursor", v),
+          { none: "Standard pointer", inherit: `Default (${assetLabel((project.cursors || {})[PNC.cursorKind(a)] || "") || "pointer"})` }),
+        a.go && nodeById(a.go) && a.sound === undefined && el("div", { className: "sub", textContent: `Between ${n.name} and ${nodeById(a.go).name}, both ways` }),
+        a.go && nodeById(a.go) && a.sound === undefined && footstepField(n, nodeById(a.go))));
     });
     out.push(el("div", { className: "buttons" },
       button("Add outcome", () => commit(() => zone.actions.push({ when: [], set: [], go: null }))),
@@ -905,8 +990,9 @@
   }
 
   // ----- variables and rules
-  function closeLogic() {
+  function closePanels() {
     logicOpen = false;
+    mediaAt = null;
     selectedVar = selectedRule = null;
     if (zoneTool === "pick") zoneTool = "select";
   }
@@ -987,6 +1073,7 @@
     out.push(
       field("Starts as", valueInput(v, v.initial, (x) => commit(() => { v.initial = clampTo(v, x); }))),
       el("label", { className: "check" }, el("input", { type: "checkbox", checked: !!v.score, onchange: (e) => commit(() => { v.score = e.target.checked; }) }), "Show on the score page"),
+      hudCheck(v, "Show in the top right corner while playing"),
       el("h3", { textContent: "Used by" }),
       ...(used.length ? used.map((u) => el("p", { textContent: u })) : [el("p", { textContent: "Nothing yet." })]),
       el("h3", {}),
@@ -1118,12 +1205,344 @@
         button(b.name, () => { selected = b.id; refresh(); }, { className: "name", title: "Select " + b.name }),
         !leads(b, n) && el("span", { className: "tag", textContent: "one way" }),
         isBlocked(n, b) && el("span", { className: "tag bad", textContent: "blocked", title: "Something solid is between these nodes" }),
-        button("Remove", () => disconnect(n, b), { title: "Remove every zone leading between these two nodes" })));
+        button("Remove", () => disconnect(n, b), { title: "Remove every zone leading between these two nodes" })),
+      footstepField(n, b));
       if (!to.length) out.push(el("p", { textContent: "None yet. Choose Connect and click two nodes." }));
     }
-    out.push(...visibilitySection(n), ...rendersSection(n));
+    out.push(...musicSection(n), ...visibilitySection(n), ...rendersSection(n));
     out.push(el("h3", {}), button("Delete node", () => removeNode(n), { className: "danger" }));
     return out;
+  }
+
+  // ----- media: HUD, cursors, sound and music
+  const DEFAULT = "*"; // in a file menu: not set, so the default applies
+  function setOptional(object, key, value) {
+    if (value === undefined) delete object[key]; else object[key] = value;
+  }
+  function setFootstep(a, b, sound) {
+    const others = (project.footsteps || []).filter((k) => !(k.between.includes(a.id) && k.between.includes(b.id)));
+    if (sound !== undefined) others.push({ between: [a.id, b.id], sound });
+    if (others.length) project.footsteps = others; else delete project.footsteps;
+  }
+  const assetInfo = (name) => (status.assets || []).find((k) => k.name === name) || null;
+  const assetLabel = (name) => (assetInfo(name) || {}).title || name;
+  const OLD_HELPER = "The helper is from an older version. Close its Terminal window and start it again.";
+  const oldHelper = () => !(status.helper >= 2); // HELPER_VERSION in server.py
+  function assetUrl(name) {
+    const info = assetInfo(name);
+    return info && `/assets/${name.split("/").map(encodeURIComponent).join("/")}?v=${info.time}-${info.bytes}`;
+  }
+
+  const speaker = new PNC.Sound(async (name) => {
+    const url = assetUrl(name), r = url && (await fetch(url));
+    if (!r || !r.ok) throw new Error("The file is missing.");
+    return r.arrayBuffer();
+  });
+  let auditioning = null; // the play button that is now a stop button
+  function stopAudition() {
+    speaker.stop();
+    if (auditioning) auditioning.file = null;
+    auditioning = null;
+    document.querySelectorAll("button.play").forEach((b) => { b.textContent = "▶"; });
+  }
+  async function audition(file, play) {
+    const stopping = auditioning && auditioning.file === file;
+    stopAudition();
+    if (stopping) return;
+    const run = (auditioning = { file });
+    play.textContent = "■";
+    speaker.wake();
+    const started = await speaker.play(file, () => { if (auditioning === run) stopAudition(); });
+    if (!started && auditioning === run) {
+      stopAudition();
+      toast(`${assetLabel(file)} could not be played.`);
+    }
+  }
+
+  // Ask for files and copy them into the game's assets folder. then(name) is told about the first.
+  function importFiles(kind, then) {
+    const input = $("import-file"), asked = project;
+    const types = { image: ".png,.jpg,.jpeg,.gif,.webp", sound: ".wav,.mp3" };
+    input.accept = types[kind] || `${types.image},${types.sound}`;
+    input.multiple = !then;
+    input.value = "";
+    input.onchange = guard(async () => {
+      if (oldHelper()) throw new Error(OLD_HELPER);
+      const files = [...input.files], names = [];
+      if (!files.length) return;
+      const right = { image: PNC.IMAGE_FILE, sound: PNC.AUDIO_FILE }[kind];
+      for (const file of files) {
+        if (right && !right.test(file.name)) throw new Error(kind === "image" ? "Choose a PNG, JPEG, GIF or WebP image." : "Choose a WAV or MP3 file.");
+        if (!PNC.IMAGE_FILE.test(file.name) && !PNC.AUDIO_FILE.test(file.name)) throw new Error(`${file.name}: choose PNG, JPEG, GIF, WebP, WAV or MP3 files.`);
+      }
+      const imported = await PNC.askAttribution($("attribution"), {
+        heading: files.length > 1 ? `Import ${files.length} files` : "Import a file", action: "Import",
+        items: files.map((file) => ({ name: file.name })),
+        save: async (answers) => {
+          names.length = 0; // this may be another go after an error
+          for (const [i, file] of files.entries()) {
+            const query = "asset?name=" + encodeURIComponent(file.name) + (answers[i] ? "&attribution=" + encodeURIComponent(JSON.stringify(answers[i])) : "");
+            names.push((await api(query, file)).name);
+          }
+        },
+      });
+      await loadStatus(); // even if cancelled: some may have arrived before an error
+      if (!imported) return;
+      if (then && asked === project) then(names[0]); // not if an undo replaced what it was for
+      else toast(`Imported ${names.join(", ")}.`);
+    });
+    input.click();
+  }
+
+  // A menu of the files in assets, with Import. set gets a name, "" for none, or undefined for the default.
+  function fileField(text, kind, value, set, { none = "None", inherit = null } = {}) {
+    const fits = kind === "image" ? PNC.IMAGE_FILE : PNC.AUDIO_FILE;
+    const files = (status.assets || []).filter((k) => fits.test(k.name));
+    const option = (k, label) => el("option", { value: k, textContent: label });
+    const group = (label, list) => list.length > 0 && el("optgroup", { label }, ...list.map((k) => option(k.name, assetLabel(k.name))));
+    const s = el("select", { onchange: () => commit(() => set(s.value === DEFAULT ? undefined : s.value)) },
+      inherit && option(DEFAULT, inherit), option("", none),
+      value && !assetInfo(value) && option(value, value + " (missing)"),
+      group("This game's files", files.filter((k) => !k.kind)),
+      ...["Music", "Sounds", "Images"].map((kind) => group("Included " + kind.toLowerCase(),
+        files.filter((k) => k.kind === kind).sort((a, b) => a.title.localeCompare(b.title)))));
+    s.value = value === undefined && inherit ? DEFAULT : value || "";
+    s.title = value ? assetLabel(value) : "";
+    const row = field(text, s);
+    row.classList.add("file");
+    row.append(button("+", () => importFiles(kind, (name) => commit(() => set(name))), { title: "Import a file", ariaLabel: "Import a file" }));
+    if (kind === "sound" && value && assetInfo(value)) {
+      const play = button(auditioning && auditioning.file === value ? "■" : "▶", () => audition(value, play), { className: "play", title: "Play or stop", ariaLabel: "Play or stop " + assetLabel(value) });
+      row.append(play);
+    }
+    return row;
+  }
+  function footstepField(a, b) {
+    const own = PNC.connection(project, a.id, b.id);
+    return fileField("Footstep", "sound", own ? own.sound : undefined, (v) => setFootstep(a, b, v),
+      { none: "Silent", inherit: `Game's (${assetLabel(project.footstep || "") || "none"})` });
+  }
+  function hudCheck(v, text) {
+    return el("label", { className: "check" }, el("input", { type: "checkbox", checked: !!v.hud,
+      onchange: (e) => commit(() => { if (e.target.checked) v.hud = true; else delete v.hud; }) }), text);
+  }
+
+  const editAttribution = guard(async (file) => {
+    if (oldHelper()) throw new Error(OLD_HELPER);
+    const saved = await PNC.askAttribution($("attribution"), {
+      heading: "Attribution", action: "Save", items: [file],
+      save: async ([answer]) => {
+        // unchanged if it was not credited and still isn't
+        if (answer || (file.about && file.about.credited)) await api("attribution", { name: file.name, attribution: answer });
+      },
+    });
+    if (saved) await loadStatus();
+  });
+  function attributionSection() {
+    const own = (status.assets || []).filter((k) => !k.kind), lost = status.lostCredits || [];
+    if (!own.length && !lost.length) return [];
+    const out = [el("h3", { textContent: "Attribution for this game's files" }),
+      el("p", { textContent: "Who the credits name for the files you imported or copied in." })];
+    for (const file of own) {
+      const who = file.about && file.about.credited ? file.about.author || "credited" : "";
+      out.push(el("div", { className: "row" },
+        button(file.name, () => editAttribution(file), { className: "name", title: "Set the attribution for " + file.name }),
+        el("span", { className: "tag credited", textContent: who || "not credited", title: who })));
+    }
+    for (const name of lost) out.push(el("div", { className: "row" },
+      el("span", { className: "name", textContent: name, title: name }),
+      el("span", { className: "tag bad", textContent: "file missing" }),
+      button("Forget", guard(async () => {
+        await api("attribution", { name, attribution: null });
+        await loadStatus();
+      }), { title: "Delete this missing file's attribution" })));
+    return out;
+  }
+
+  function openMedia(at) {
+    closePanels();
+    mediaAt = at;
+    refresh();
+  }
+  function musicSection(n) {
+    const s = el("select", { onchange: () => {
+      if (s.value === "new") return addArea(n);
+      commit(() => setOptional(n, "music", s.value || undefined));
+    } },
+    el("option", { value: "", textContent: "The game's music" }),
+    el("option", { value: "none", textContent: "No music" }),
+    ...(project.areas || []).map((k) => el("option", { value: k.id, textContent: k.name })),
+    el("option", { value: "new", textContent: "New area" }));
+    const area = areaById(n.music);
+    s.value = n.music === "none" ? "none" : area ? area.id : "";
+    const now = PNC.musicFor(project, n, testValues());
+    return [el("h3", { textContent: "Music" }), field("Plays here", s),
+      now && el("p", { textContent: `In the test state: ${assetLabel(now)}` }),
+      area && el("div", { className: "buttons" }, button("Edit " + area.name, () => openMedia({ area: area.id })))];
+  }
+  function addArea(node) {
+    const list = project.areas || [];
+    let k = list.length + 1;
+    while (list.some((a) => a.name === "Area " + k)) k++;
+    const area = { id: newId("a"), name: "Area " + k, tracks: [] };
+    closePanels();
+    mediaAt = { area: area.id };
+    commit(() => {
+      project.areas = [...list, area];
+      if (node) node.music = area.id;
+    });
+  }
+  // tracks is the list to show, store puts it in the project when it gains its first
+  function tracksEditor(tracks, store) {
+    const out = [], playing = tracks.find((t) => PNC.holds(t.when, testValues()));
+    if (!tracks.length) out.push(el("p", { textContent: "No tracks, so no music." }));
+    if (tracks.length > 1) out.push(el("p", { textContent: "The first track whose conditions hold plays. If none hold, there is no music." }));
+    tracks.forEach((t, i) => {
+      const never = tracks.slice(0, i).some((k) => !k.when.length);
+      out.push(el("div", { className: "outcome" + (t === playing ? " now" : "") },
+        el("div", { className: "outcome-head" },
+          el("strong", { textContent: "Track " + (i + 1) }),
+          t === playing && el("span", { className: "tag final", textContent: "plays now" }),
+          never && el("span", { className: "tag bad", textContent: "never plays", title: "A track above it has no conditions, so that one always plays" }),
+          tracks.length > 1 && button("Move up", () => commit(() => { tracks.splice(i, 1); tracks.splice(i - 1, 0, t); }), { disabled: i === 0 }),
+          button("×", () => commit(() => tracks.splice(i, 1)), { className: "remove", title: "Remove this track" })),
+        fileField("File", "sound", t.file, (v) => { t.file = v; }, { none: "Silence" }),
+        el("div", { className: "sub", textContent: "Plays when" }), testsEditor(t.when, "Always.")));
+    });
+    out.push(el("div", { className: "buttons" }, button("Add track", () => commit(() => {
+      tracks.push({ id: newId("m"), file: "", when: [] });
+      store(tracks);
+    }))));
+    return out;
+  }
+
+  const cursorCache = new Map(); // address and click point -> Promise of CSS cursor values
+  function cursorPreview(name) {
+    const url = assetUrl(name);
+    if (!url) return el("p", { className: "bad", textContent: name + " is missing." });
+    const spot = (project.hotspots || {})[name] || [0.5, 0.5], key = url + spot;
+    if (!cursorCache.has(key)) cursorCache.set(key, fetch(url).then(blobOf).then(PNC.still).then((image) => PNC.cursorStyles(image, spot)).catch(() => null));
+    const tryIt = el("span", { className: "try", textContent: "Hover to try", title: assetLabel(name) });
+    cursorCache.get(key).then((styles) => PNC.setCursor(tryIt, styles));
+    const dot = el("i", {});
+    dot.style.left = spot[0] * 100 + "%";
+    dot.style.top = spot[1] * 100 + "%";
+    const box = el("div", { className: "spot", title: "Click to set the point that does the clicking", onclick: (e) => {
+      const r = box.getBoundingClientRect(), part = (v) => Math.round(PNC.clamp(v, 0, 1) * 1000) / 1000;
+      const at = [part((e.clientX - r.left) / r.width), part((e.clientY - r.top) / r.height)];
+      commit(() => { project.hotspots = { ...project.hotspots, [name]: at }; });
+    } }, el("img", { src: url, alt: name }), dot);
+    return el("div", { className: "hotspot" }, box, tryIt);
+  }
+
+  function mediaPanel() {
+    const state = testValues(), hud = project.hud || [], out = [el("h2", { textContent: "Media" }),
+      oldHelper() && el("p", { className: "bad", textContent: OLD_HELPER }),
+      ...(status.assetProblems || []).map((text) => el("p", { className: "bad", textContent: text })),
+      el("p", { textContent: "Every game can use the included files. A game's own go in its assets folder: import them, or copy them in and come back to this window." }),
+      el("div", { className: "buttons" }, button("Import files", () => importFiles()))];
+
+    out.push(el("h3", { textContent: "HUD icons, top left" }));
+    hud.forEach((k, i) => {
+      const move = (by) => commit(() => { hud.splice(i, 1); hud.splice(i + by, 0, k); }), url = k.image && assetUrl(k.image);
+      out.push(el("div", { className: "row" },
+        url && el("img", { className: "thumb", src: url, alt: "" }),
+        button(k.name, () => openMedia({ icon: k.id }), { className: "name" }),
+        !url && el("span", { className: "tag bad", textContent: k.image ? "missing" : "no image" }),
+        button("↑", () => move(-1), { className: "step", disabled: i === 0, title: "Move earlier" }),
+        button("↓", () => move(1), { className: "step", disabled: i === hud.length - 1, title: "Move later" })));
+    });
+    if (!hud.length) out.push(el("p", { textContent: "None yet. Icons can come and go with variables, for example things the player has picked up." }));
+    out.push(el("div", { className: "buttons" }, button("Add icon", () => {
+      let n = hud.length + 1;
+      while (hud.some((k) => k.name === "Icon " + n)) n++;
+      const icon = { id: newId("h"), name: "Icon " + n, image: "", when: [] };
+      mediaAt = { icon: icon.id };
+      commit(() => { project.hud = [...hud, icon]; });
+    })));
+    if (hud.length) out.push(numberField("Icon height", project.hudSize || PNC.HUD_SIZE,
+      (v) => setOptional(project, "hudSize", v === PNC.HUD_SIZE ? undefined : v), { min: 12, max: 256, whole: true }));
+    out.push(el("h3", { textContent: "HUD variables, top right" }),
+      ...project.variables.map((v) => hudCheck(v, v.name)),
+      !project.variables.length && el("p", { textContent: "There are no variables yet. Add them under Logic." }));
+    if (hud.length || project.variables.some((v) => v.hud)) {
+      const icons = el("div", {}), values = el("dl", {});
+      PNC.fillHud(icons, values, project, state, assetUrl);
+      out.push(el("h3", { textContent: "HUD in the test state" }), el("div", { className: "hud-preview" }, icons, values));
+    }
+
+    out.push(el("h3", { textContent: "Footsteps" }),
+      fileField("Every move", "sound", project.footstep, (v) => setOptional(project, "footstep", v || undefined)),
+      el("p", { textContent: "To change it for one connection, select a node in the overhead view, or a zone that leads there. A zone's own sound replaces it." }));
+    for (const k of project.footsteps || []) {
+      const [a, b] = k.between.map(nodeById);
+      if (a && b) out.push(el("p", { textContent: `${a.name} and ${b.name}` }), footstepField(a, b));
+    }
+    out.push(el("h3", { textContent: "Winning" }),
+      fileField("Every win", "sound", project.winSound, (v) => setOptional(project, "winSound", v || undefined)),
+      el("p", { textContent: "A winning zone's own sound replaces it." }));
+
+    out.push(el("h3", { textContent: "Music" }), ...tracksEditor(project.music || [], (list) => { project.music = list; }));
+    out.push(el("h3", { textContent: "Areas with other music" }));
+    for (const k of project.areas || []) {
+      const n = project.nodes.filter((node) => node.music === k.id).length;
+      out.push(el("div", { className: "row" }, button(k.name, () => openMedia({ area: k.id }), { className: "name" }),
+        el("span", { className: "tag", textContent: n === 1 ? "1 node" : n + " nodes" })));
+    }
+    out.push(el("div", { className: "buttons" }, button("Add area", () => addArea())));
+
+    out.push(el("h3", { textContent: "Cursors over zones" }));
+    for (const [kind, text] of [["go", "Going"], ["act", "Staying"], ["win", "Winning"]]) {
+      out.push(fileField(text, "image", (project.cursors || {})[kind], (v) => {
+        const next = { ...project.cursors };
+        setOptional(next, kind, v || undefined);
+        setOptional(project, "cursors", Object.keys(next).length ? next : undefined);
+      }, { none: "Standard pointer" }));
+    }
+    out.push(el("p", { textContent: "An outcome can have its own cursor instead. Images bigger than 32 pixels are shown at 32." }));
+    const cursors = PNC.cursorFiles(project, project.nodes);
+    if (cursors.length) out.push(el("p", { textContent: "Click each image at the point that should do the clicking." }));
+    for (const name of cursors) out.push(cursorPreview(name));
+    out.push(...attributionSection());
+    return out;
+  }
+  function iconPanel(k) {
+    const url = k.image && assetUrl(k.image);
+    return [
+      button("Back to media", () => openMedia({})),
+      el("h2", { textContent: k.name, style: "margin-top: 14px" }),
+      textField("Name", k.name, (v) => { k.name = v; }),
+      fileField("Image", "image", k.image, (v) => { k.image = v; }),
+      url && el("div", { className: "hud-preview" }, el("img", { src: url, alt: k.name, style: `--size: ${project.hudSize || PNC.HUD_SIZE}px` })),
+      el("h3", { textContent: "Shown when" }),
+      testsEditor(k.when, "Always shown. Add a condition to hide it at other times."),
+      el("h3", {}),
+      button("Delete icon", () => { mediaAt = {}; commit(() => { project.hud = project.hud.filter((i) => i !== k); }); }, { className: "danger" }),
+    ];
+  }
+  function areaPanel(area) {
+    const inArea = project.nodes.filter((n) => n.music === area.id);
+    return [
+      button("Back to media", () => openMedia({})),
+      el("h2", { textContent: area.name, style: "margin-top: 14px" }),
+      textField("Name", area.name, (v) => { area.name = v; }),
+      el("p", { textContent: "In these nodes this music replaces the game's. A track that is in both plays on without a break." }),
+      ...tracksEditor(area.tracks, () => {}),
+      el("h3", { textContent: "Nodes in this area" }),
+      ...project.nodes.map((n) => el("div", { className: "row" },
+        el("label", { className: "check" }, el("input", { type: "checkbox", checked: inArea.includes(n),
+          onchange: (e) => commit(() => setOptional(n, "music", e.target.checked ? area.id : undefined)) }), n.name),
+        n.music && n.music !== area.id && el("span", { className: "tag",
+          textContent: n.music === "none" ? "no music" : (areaById(n.music) || {}).name || "" }))),
+      el("h3", {}),
+      button("Delete area", () => {
+        mediaAt = {};
+        commit(() => {
+          project.areas = project.areas.filter((k) => k !== area);
+          for (const n of inArea) delete n.music;
+        });
+      }, { className: "danger" }),
+    ];
   }
 
   function projectPanel() {
@@ -1131,6 +1550,10 @@
     const out = [
       el("h2", { textContent: "Project" }),
       textField("Title", project.title, (v) => { project.title = v; }),
+      el("label", { className: "above", htmlFor: "credits-statement", textContent: "Credits statement" }),
+      el("input", { id: "credits-statement", value: project.creditsStatement || "",
+        placeholder: `Copyright © ${new Date().getFullYear()} Your Name`, title: "The first line of the credits on the start and score pages",
+        onchange: (e) => commit(() => setOptional(project, "creditsStatement", e.target.value.trim() || undefined), true) }),
       field("Scene file", (() => {
         const s = el("select", { onchange: () => commit(() => { project.blend = s.value; }) });
         if (!status.blends.includes(project.blend)) s.append(el("option", { value: project.blend, textContent: project.blend || "None" }));
@@ -1183,7 +1606,7 @@
     pressing = false;
     if (refreshLater) refresh(true);
   }));
-  function refresh(background) {
+  function refresh(background, keepPanel) {
     if (!project) return;
     $("view-map").setAttribute("aria-pressed", view === "map");
     $("view-node").setAttribute("aria-pressed", view === "node");
@@ -1193,6 +1616,7 @@
     document.querySelectorAll("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tool === tool));
     const r = (current() && viewNow(current())) || {};
     $("logic").setAttribute("aria-pressed", logicOpen || !!varById(selectedVar) || !!ruleById(selectedRule));
+    $("media").setAttribute("aria-pressed", !!mediaAt);
     document.querySelectorAll("[data-source]").forEach((b) => {
       b.setAttribute("aria-pressed", b.dataset.source === source);
       b.disabled = b.dataset.source !== "preview" && !r[b.dataset.source] && b.dataset.source !== source;
@@ -1219,11 +1643,12 @@
     redraw();
     const active = document.activeElement;
     refreshLater = !!background && pressing;
-    if (refreshLater) return;
-    if ((background || pointer) && (pointer || ($("panel").contains(active) && /^(INPUT|SELECT)$/.test(active.tagName)))) return;
+    if (refreshLater || keepPanel) return;
+    if ((background || pointer) && (pointer || ($("panel").contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)))) return;
     const top = $("panel").scrollTop;
     fieldCount = 0;
     const which = varById(selectedVar) ? varPanel(varById(selectedVar)) : ruleById(selectedRule) ? rulePanel(ruleById(selectedRule))
+      : mediaAt ? (iconById(mediaAt.icon) ? iconPanel(iconById(mediaAt.icon)) : areaById(mediaAt.area) ? areaPanel(areaById(mediaAt.area)) : mediaPanel())
       : logicOpen ? logicPanel() : view === "node" && zoneById(selectedZone) ? zonePanel(current(), zoneById(selectedZone))
       : current() ? nodePanel(current()) : projectPanel();
     $("panel").replaceChildren(...which.filter(Boolean));
@@ -1280,7 +1705,7 @@
     }
     connectFrom = null;
     selected = p.node ? p.node.id : null;
-    closeLogic();
+    closePanels();
     refresh();
   });
   overlay.addEventListener("pointercancel", () => {
@@ -1419,7 +1844,7 @@
   }
 
   PNC.lookControls(overlay, cam, {
-    enabled: () => !!project && view === "node" && !!current(),
+    enabled: () => !!project && view === "node" && !!current() && !$("attribution").open,
     change: () => { tracing = null; redraw(); },
     grab: grabZone,
     hover: (x, y, e) => {
@@ -1443,8 +1868,13 @@
   $("view-node").onclick = () => setView("node");
   $("logic").onclick = () => {
     const open = logicOpen || varById(selectedVar) || ruleById(selectedRule);
-    closeLogic();
+    closePanels();
     logicOpen = !open;
+    refresh();
+  };
+  $("media").onclick = () => {
+    if (!mediaAt) return openMedia({});
+    closePanels();
     refresh();
   };
   $("fit").onclick = fit;
@@ -1457,7 +1887,8 @@
   document.querySelectorAll("[data-zone-tool]").forEach((b) => { b.onclick = () => setZoneTool(b.dataset.zoneTool); });
   document.querySelectorAll("[data-source]").forEach((b) => { b.onclick = () => { source = b.dataset.source; refresh(); showPano(); }; });
   window.addEventListener("keydown", (e) => {
-    if (!project || (/^(INPUT|SELECT)$/.test(e.target.tagName) && e.target.type !== "range")) return;
+    if ($("attribution").open) return; // or Backspace there would delete the selected node
+    if (!project || (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== "range")) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); return undo(); }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key.toLowerCase();

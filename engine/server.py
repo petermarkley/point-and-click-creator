@@ -15,16 +15,29 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ENGINE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ENGINE, "web")
+HELPER_VERSION = 2  # bump when the editor needs something new from this file, and change it in editor.js too
 RENDER_VERSION = 3  # bump when render_job.py changes what an image looks like
 EXPORT_VERSION = 3
 QUALITIES = ("draft", "final")
+ASSET_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp", ".wav": "audio/wav", ".mp3": "audio/mpeg"}
+ASSET_LIMIT = 200 * 1000 * 1000  # bytes in one imported file
+DEFAULT_ASSETS = os.path.join(os.path.dirname(ENGINE), "default_assets")
+INCLUDED = "@default/"  # projects refer to a file in default_assets by its path there, after this
+# What a new game starts with. Anything that is not in default_assets is left out.
+NEW_GAME_MUSIC = INCLUDED + "music/ready/scott-buckley-moonlight.mp3"
+NEW_GAME_FOOTSTEP = INCLUDED + "sfx/ready/footstep-concrete.wav"
+NEW_GAME_WIN_SOUND = INCLUDED + "sfx/ready/fanfare.wav"
+NEW_GAME_GO_CURSOR = INCLUDED + "cursors/ready/footprints.png"
+CREDIT_HEADINGS = ("Music", "Sounds", "Images")
 
 
 class UserError(Exception):
@@ -40,6 +53,10 @@ def write_atomic(path, data):
     os.replace(tmp, path)
 
 
+def asset_type(name):
+    return ASSET_TYPES.get(os.path.splitext(name)[1].lower())
+
+
 def inside(root, rel):
     """Resolve rel under root, refusing to leave it."""
     root = os.path.realpath(root)
@@ -49,6 +66,124 @@ def inside(root, rel):
     return path
 
 
+def web_link(value):
+    """value if it is a link to a web page. Anything else could run as a script when clicked."""
+    value = value.strip() if isinstance(value, str) else ""
+    return value if re.fullmatch(r"https?://\S+", value, re.I) else ""
+
+
+def describe(item):
+    """What an entry of a meta.json says about crediting its file."""
+    license = item.get("license")
+    # No license (null) means made for this creator and included with it. Like CC0, it needs no credit,
+    # so for both of those "attribute" decides. Anything under another license is always credited.
+    licensed = license is not None and str(license).strip().upper() != "CC0"
+    text = lambda key: str(item.get(key) or "").strip()
+    return {"credited": licensed or item.get("attribute") is True, "licensed": licensed,
+            "author": text("author"), "title": text("src-title"), "license": text("license"),
+            "url": web_link(item.get("download-url")), "licenseUrl": web_link(item.get("license-url")),
+            "edited": item.get("edited") is True}
+
+
+def attribution_fields(about):
+    """The meta.json fields for attribution typed in the editor, checked. None for no attribution."""
+    if about is None:
+        return None
+    if not isinstance(about, dict):
+        raise UserError("That is not an attribution.")
+    got = {}
+    for key in ("author", "title", "license", "url", "licenseUrl"):
+        value = about.get(key) or ""
+        if not isinstance(value, str) or len(value) > 1000:
+            raise UserError("The attribution's %s is not usable text." % key)
+        got[key] = value.strip()
+    if not (got["author"] and got["title"] and got["license"]):
+        raise UserError("Attribution needs an author, a title and a license.")
+    for key in ("url", "licenseUrl"):
+        if got[key] and not web_link(got[key]):
+            raise UserError("Attribution links must start with http:// or https://")
+    return {"download-url": got["url"] or None, "edited": about.get("edited") is True, "license": got["license"],
+            "license-url": got["licenseUrl"] or None, "author": got["author"], "src-title": got["title"], "attribute": True}
+
+
+def read_default_assets():
+    """The ready files that default_assets/*/meta.json lists, for every game to use.
+    Returns ({name: {path, title, kind, about}}, [problems]). about is from describe()."""
+    found, problems = {}, []
+    if not os.path.isdir(DEFAULT_ASSETS):
+        return found, problems
+    for folder in sorted(os.listdir(DEFAULT_ASSETS)):
+        meta = os.path.join(DEFAULT_ASSETS, folder, "meta.json")
+        if not os.path.isfile(meta):
+            continue
+        where = "default_assets/%s/meta.json" % folder
+        try:
+            with open(meta, encoding="utf-8-sig") as f:
+                items = json.load(f)
+        except (OSError, ValueError) as e:
+            problems.append("%s could not be read: %s" % (where, e))
+            continue
+        if not isinstance(items, list):
+            problems.append("%s should hold a list." % where)
+            continue
+        for item in items:
+            file = item.get("file") if isinstance(item, dict) else None
+            if not isinstance(file, str):
+                problems.append('An entry in %s has no "file".' % where)
+                continue
+            parts = file.split("/")
+            if parts[:2] != ["default_assets", folder] or ".." in parts:
+                problems.append("%s lists %s, which is not in its folder." % (where, file))
+                continue
+            if parts[2:3] != ["ready"]:
+                continue  # only what is ready is offered
+            try:
+                path = inside(os.path.join(DEFAULT_ASSETS, folder, "ready"), "/".join(parts[3:]))
+            except (UserError, ValueError):
+                path = None
+            if not path or not asset_type(file) or not os.path.isfile(path):
+                problems.append("%s lists %s, which is missing or not a usable kind of file." % (where, file))
+                continue
+            title = str(item.get("display-title") or parts[-1])
+            kind = "Images" if asset_type(file).startswith("image/") else "Music" if folder == "music" else "Sounds"
+            found[INCLUDED + "/".join(parts[1:])] = {"path": path, "title": title, "kind": kind, "about": describe(item)}
+    return found, problems
+
+
+def credits_for(game, names, included, attributions):
+    """The credits for the files a game uses: [{heading, items}], without empty headings.
+    An item is {author, title}, and maybe url, license, licenseUrl and edited."""
+    tracks = game.get("music", []) + [t for area in game.get("areas", []) for t in area["tracks"]]
+    as_music = {t["file"] for t in tracks}
+    groups = {heading: {} for heading in CREDIT_HEADINGS}
+    for name in names:
+        if name in included:
+            about, kind, label = included[name]["about"], included[name]["kind"], included[name]["title"]
+        else:
+            key = unicodedata.normalize("NFC", name)
+            if key not in attributions:
+                continue
+            about, label = describe(attributions[key]), name.split("/")[-1]
+            # A game's own sound is music if it is used as a track
+            kind = "Images" if asset_type(name).startswith("image/") else "Music" if name in as_music else "Sounds"
+        if not about["credited"]:
+            continue
+        item = {"author": about["author"], "title": about["title"] or ("" if about["author"] else label)}
+        if about["url"]:
+            item["url"] = about["url"]
+        if about["licensed"] and about["license"]:
+            item["license"] = about["license"]
+            if about["licenseUrl"]:
+                item["licenseUrl"] = about["licenseUrl"]
+            if about["edited"]:
+                item["edited"] = True
+        # one line for each work, however many files come from it
+        key = (item["author"], item["title"], item.get("url", ""), item.get("license", ""))
+        if key not in groups[kind] or item.get("edited"):
+            groups[kind][key] = item
+    return [{"heading": heading, "items": [items[key] for key in sorted(items)]} for heading, items in groups.items() if items]
+
+
 class Game:
     def __init__(self, folder, blender):
         self.dir, self.blender = os.path.abspath(folder), blender
@@ -56,6 +191,7 @@ class Game:
         self.cache = os.path.join(self.dir, "cache")
         self.renders = os.path.join(self.dir, "renders")
         self.dist = os.path.join(self.dir, "dist")
+        self.asset_dir = os.path.join(self.dir, "assets")  # made when something is first imported
         for d in (self.cache, self.renders, self.dist):
             os.makedirs(d, exist_ok=True)
         self.lock = threading.RLock()
@@ -76,14 +212,24 @@ class Game:
     def create(self):
         blends = self.blends()
         name = re.sub(r"^game-\d+-", "", os.path.basename(self.dir))
-        self.store({
+        project = {
             "format": 3, "rev": 0,
             "title": name.replace("_", " ").replace("-", " ").title(),
             "blend": blends[0] if blends else "",
             "defaultEye": 1.6,
             "quality": {"draft": {"width": 2048, "samples": 8}, "final": {"width": 4096, "samples": 32}},
             "start": None, "nodes": [], "variables": [], "rules": [], "ending": "The end",
-        })
+        }
+        included = read_default_assets()[0]
+        if NEW_GAME_MUSIC in included:
+            project["music"] = [{"id": "mdefault", "file": NEW_GAME_MUSIC, "when": []}]
+        if NEW_GAME_FOOTSTEP in included:
+            project["footstep"] = NEW_GAME_FOOTSTEP
+        if NEW_GAME_WIN_SOUND in included:
+            project["winSound"] = NEW_GAME_WIN_SOUND
+        if NEW_GAME_GO_CURSOR in included:
+            project["cursors"] = {"go": NEW_GAME_GO_CURSOR}
+        self.store(project)
 
     def load(self):
         with self.lock, open(self.file, encoding="utf-8") as f:
@@ -111,6 +257,111 @@ class Game:
             project["rev"] += 1
             self.store(project)
             return project["rev"]
+
+    # ---- pictures and sounds ----
+    def assets(self, included):
+        """Every file this game can use: its own in assets/ and its subfolders, then the included ones.
+        [{name, bytes, time}], and included ones also have a title and kind."""
+        out = []
+        for name, a in included.items():
+            st = os.stat(a["path"])
+            out.append({"name": name, "title": a["title"], "kind": a["kind"], "bytes": st.st_size, "time": int(st.st_mtime * 1000)})
+        for base, dirs, files in os.walk(self.asset_dir):
+            dirs[:] = [d for d in dirs if not d.startswith(".")
+                       and not (base == self.asset_dir and d + "/" == INCLUDED)]  # that name is taken
+            for name in files:
+                path = os.path.join(base, name)
+                if not name.startswith(".") and asset_type(name) and os.path.isfile(path):
+                    st = os.stat(path)
+                    out.append({"name": os.path.relpath(path, self.asset_dir).replace(os.sep, "/"),
+                                "bytes": st.st_size, "time": int(st.st_mtime * 1000)})
+        return sorted(out, key=lambda a: a["name"].lower())
+
+    def asset_path(self, name, included):
+        if name.startswith(INCLUDED):
+            if name not in included:
+                raise UserError("Not found", 404)
+            return included[name]["path"]
+        return inside(self.asset_dir, name)
+
+    # A game's own files have their attribution in assets/meta.json, in the same form as default_assets
+    def attributions(self):
+        """{name: its meta.json entry}. Refuses a file it can't read, rather than losing credits."""
+        path = os.path.join(self.asset_dir, "meta.json")
+        if not os.path.exists(path):
+            return {}
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                items = json.load(f)
+        except (OSError, ValueError) as e:
+            raise UserError("assets/meta.json could not be read: %s" % e)
+        out = {}
+        for item in items if isinstance(items, list) else [None]:
+            file = item.get("file") if isinstance(item, dict) else None
+            if not isinstance(file, str) or not file.startswith("assets/"):
+                raise UserError('assets/meta.json should be a list of entries, each with a "file" starting assets/')
+            out[unicodedata.normalize("NFC", file[len("assets/"):])] = item
+        return out
+
+    def store_attribution(self, entries, name, fields):
+        """Set one file's attribution, or with no fields take it away. Anything else in its entry stays."""
+        key = unicodedata.normalize("NFC", name)
+        item = entries.get(key, {"file": "assets/" + name})
+        if fields:
+            entries[key] = dict(item, **fields)
+        elif key not in entries:
+            return
+        else:
+            ours = ("download-url", "edited", "license", "license-url", "author", "src-title", "attribute")
+            rest = {k: v for k, v in item.items() if k not in ours}
+            if len(rest) > 1:
+                entries[key] = rest
+            else:
+                del entries[key]
+        os.makedirs(self.asset_dir, exist_ok=True)
+        text = json.dumps(list(entries.values()), indent=4, ensure_ascii=False) + "\n"
+        write_atomic(os.path.join(self.asset_dir, "meta.json"), text.encode())
+
+    def set_attribution(self, name, about):
+        fields = attribution_fields(about)
+        with self.lock:
+            entries = self.attributions()
+            # Taking away also works for a file that has gone
+            if fields and name not in {a["name"] for a in self.assets({})}:
+                raise UserError("That file is not in the assets folder.")
+            self.store_attribution(entries, name, fields)
+        return {"ok": True}
+
+    def import_asset(self, name, data, about=None):
+        """Copy a file into assets/ without ever replacing one, with its attribution if it has one.
+        Returns the name it got."""
+        stem, ext = os.path.splitext(re.split(r"[/\\]", name)[-1])
+        ext = ext.lower()
+        if ext not in ASSET_TYPES:
+            raise UserError("Use PNG, JPEG, GIF or WebP for pictures, and WAV or MP3 for sounds.")
+        if not data:
+            raise UserError("That file is empty.")
+        stem = re.sub(r"[^\w .()'-]+", "_", stem).lstrip(". ")[:80] or "file"
+        fields = attribution_fields(about)
+        with self.lock:
+            entries = self.attributions()  # before anything is written, in case it can't be read
+            os.makedirs(self.asset_dir, exist_ok=True)
+            there = {f.lower(): f for f in os.listdir(self.asset_dir)}  # the disk may ignore case, so report names as they are
+            final, n = stem + ext, 1
+            while final.lower() in there:
+                old = os.path.join(self.asset_dir, there[final.lower()])
+                if os.path.isfile(old):
+                    with open(old, "rb") as f:
+                        if f.read() == data:
+                            final = there[final.lower()]
+                            if fields:  # otherwise it keeps what it had
+                                self.store_attribution(entries, final, fields)
+                            return final
+                n += 1
+                final = "%s-%d%s" % (stem, n, ext)
+            write_atomic(os.path.join(self.asset_dir, final), data)
+            self.store_attribution(entries, final, fields)  # also clears what was left from a deleted file of that name
+        return final
 
     # ---- what is up to date ----
     def blend_path(self, project):
@@ -161,7 +412,20 @@ class Game:
 
     def status(self):
         project = self.load()
-        info = {"blends": self.blends(), "scene": None, "sceneReady": False, "renders": {}, "job": self.job, "problem": None}
+        included, problems = read_default_assets()
+        assets, lost = self.assets(included), []
+        try:
+            entries = self.attributions()
+            for a in assets:
+                key = unicodedata.normalize("NFC", a["name"])
+                if key in entries and a["name"] not in included:
+                    a["about"] = describe(entries[key])
+            there = {unicodedata.normalize("NFC", a["name"]) for a in assets}
+            lost = sorted(key for key, item in entries.items() if key not in there and describe(item)["credited"])
+        except UserError as e:
+            problems.append(str(e))
+        info = {"helper": HELPER_VERSION, "blends": self.blends(), "assets": assets, "assetProblems": problems,
+                "lostCredits": lost, "scene": None, "sceneReady": False, "renders": {}, "job": self.job, "problem": None}
         try:
             info["scene"] = self.scene_name(project)
             info["sceneReady"] = os.path.exists(os.path.join(self.cache, info["scene"]))
@@ -284,12 +548,19 @@ class Game:
         for key in keys:
             if not re.fullmatch(r"[0-9a-f]{16}", key) or not os.path.exists(os.path.join(self.renders, key, "meta.json")):
                 raise UserError("A render is missing. Render all nodes and build again.")
+        assets, included = sorted(set(game.get("assets", []))), read_default_assets()[0]
+        gone = set(assets) - {a["name"] for a in self.assets(included)}
+        if gone:
+            raise UserError("Missing media files: %s." % ", ".join(sorted(gone)))
+        game["credits"] = credits_for(game, assets, included, self.attributions())
         slug = re.sub(r"[^a-z0-9]+", "_", game["title"].lower()).strip("_") or "game"
         path = os.path.join(self.dist, slug + ".game")
-        with zipfile.ZipFile(path + ".partial", "w", zipfile.ZIP_STORED) as z:
+        with zipfile.ZipFile(path + ".partial", "w", zipfile.ZIP_STORED, strict_timestamps=False) as z:
             z.writestr("game.json", json.dumps(game, ensure_ascii=False))
             for key in keys:
                 z.write(os.path.join(self.renders, key, "pano.jpg"), "images/%s.jpg" % key)
+            for name in assets:
+                z.write(self.asset_path(name, included), "assets/" + name)
         os.replace(path + ".partial", path)
         write_atomic(os.path.join(self.dist, "player.html"), standalone_player())
         return {"game": slug + ".game", "bytes": os.path.getsize(path), "folder": self.dist}
@@ -378,21 +649,37 @@ class Handler(BaseHTTPRequestHandler):
             top, rel = path[1:].split("/", 1)
             # Cached scenes and renders are named by their content, so they never change.
             self.file(inside(os.path.join(g.dir, top), rel), "no-store" if top == "dist" else "max-age=31536000, immutable")
+        elif path.startswith("/assets/"):
+            name, kind = path[len("/assets/"):], asset_type(path)
+            if not kind:
+                raise UserError("Not found", 404)
+            full = g.asset_path(name, read_default_assets()[0] if name.startswith(INCLUDED) else {})
+            # The editor puts each file's time in the query, so an edited file gets a new address.
+            self.file(full, "max-age=31536000, immutable", kind)
         else:
             self.file(inside(WEB, path.lstrip("/")), "no-store")
 
-    def file(self, path, cache):
+    def file(self, path, cache, kind=None):
         if not os.path.isfile(path):
             raise UserError("Not found", 404)
         with open(path, "rb") as f:
             data = f.read()
-        self.reply(200, data, mimetypes.guess_type(path)[0] or "application/octet-stream", cache)
+        self.reply(200, data, kind or mimetypes.guess_type(path)[0] or "application/octet-stream", cache)
 
     def post(self, path):
         g = self.game
         if self.headers.get("X-PNC") != "1":
             raise UserError("Forbidden", 403)
-        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        size = int(self.headers.get("Content-Length") or 0)
+        if path == "/api/asset":  # the body is the file itself
+            if not 0 <= size <= ASSET_LIMIT:
+                raise UserError("That file is too big to import. The limit is %d MB." % (ASSET_LIMIT // 1000000), 413)
+            data = self.rfile.read(size)
+            query = parse_qs(urlsplit(self.path).query)
+            about = json.loads(query.get("attribution", ["null"])[0])
+            self.reply(200, {"name": g.import_asset(query.get("name", [""])[0], data, about)})
+            return
+        body = json.loads(self.rfile.read(size) or b"{}")
         if path == "/api/project":
             self.reply(200, {"rev": g.save(body)})
         elif path == "/api/export":
@@ -401,6 +688,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, g.render(body.get("quality"), body.get("nodes")))
         elif path == "/api/cancel":
             self.reply(200, g.cancel())
+        elif path == "/api/attribution":
+            self.reply(200, g.set_attribution(str(body["name"]), body.get("attribution")))
         elif path == "/api/build":
             self.reply(200, g.build(body))
         elif path == "/api/cleanup":

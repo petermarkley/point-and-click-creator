@@ -1,6 +1,6 @@
 {
  "format": 3,
- "rev": 219,
+ "rev": 471,
  "title": "Pikachu Village",
  "blend": "env_scene_src/pikachu_village.blend",
  "defaultEye": 1.6,
@@ -1218,7 +1218,11 @@
          "op": "true"
         }
        ],
-       "go": null
+       "go": null,
+       "text": {
+        "text": "A glass of water ... yum!\nClick again here to win the game."
+       },
+       "sound": "clink.wav"
       },
       {
        "when": [
@@ -1229,7 +1233,8 @@
        ],
        "set": [],
        "go": null,
-       "win": true
+       "win": true,
+       "sound": "@default/sfx/ready/fanfare.wav"
       }
      ]
     }
@@ -1385,6 +1390,184 @@
        "go": "nep3vbhk"
       }
      ]
+    },
+    {
+     "id": "ziwsd5yn",
+     "actions": [
+      {
+       "when": [
+        {
+         "v": "vaf3gcrf",
+         "op": "false"
+        }
+       ],
+       "set": [
+        {
+         "v": "vaf3gcrf",
+         "op": "true"
+        },
+        {
+         "v": "vdf2sg6c",
+         "op": "add",
+         "x": 1
+        }
+       ],
+       "go": null,
+       "text": {
+        "text": "You found a pikachu!",
+        "min": 1,
+        "max": 4
+       }
+      }
+     ],
+     "shape": {
+      "polygon": [
+       [
+        0.2154439,
+        0.9694179,
+        -0.1175281
+       ],
+       [
+        0.2854285,
+        0.8930474,
+        -0.3478461
+       ],
+       [
+        0.3253217,
+        0.8741473,
+        -0.3605999
+       ],
+       [
+        0.3598398,
+        0.8625494,
+        -0.3557019
+       ],
+       [
+        0.3731544,
+        0.8604923,
+        -0.3468556
+       ],
+       [
+        0.4177844,
+        0.8838139,
+        -0.210545
+       ],
+       [
+        0.3688128,
+        0.9138185,
+        -0.1700377
+       ]
+      ],
+      "eye": [
+       0.4209082080597639,
+       -20.208905956704644,
+       1.1099999904632571
+      ],
+      "traced": [
+       "POV_154_PIKACHU_union_1_Cone",
+       "POV_154_PIKACHU_union_0_Sphere",
+       "POV_154_PIKACHU_union_7_Cone",
+       "POV_154_PIKACHU_union_5_Cone",
+       "POV_154_PIKACHU_union_13_Sphere"
+      ]
+     },
+     "name": "Pikachu 1"
+    },
+    {
+     "id": "zyx3ef7y",
+     "actions": [
+      {
+       "when": [
+        {
+         "v": "vpjc2vxo",
+         "op": "false"
+        }
+       ],
+       "set": [
+        {
+         "v": "vpjc2vxo",
+         "op": "true"
+        },
+        {
+         "v": "vdf2sg6c",
+         "op": "add",
+         "x": 1
+        }
+       ],
+       "go": null,
+       "text": {
+        "text": "You found a pikachu!",
+        "min": 1,
+        "max": 4
+       }
+      }
+     ],
+     "shape": {
+      "polygon": [
+       [
+        -0.7507336,
+        0.634254,
+        -0.1847185
+       ],
+       [
+        -0.7438561,
+        0.6361674,
+        -0.2048637
+       ],
+       [
+        -0.7269479,
+        0.6480523,
+        -0.2271014
+       ],
+       [
+        -0.7061563,
+        0.6674608,
+        -0.2363034
+       ],
+       [
+        -0.682963,
+        0.6942341,
+        -0.2271575
+       ],
+       [
+        -0.6739779,
+        0.7076451,
+        -0.2121136
+       ],
+       [
+        -0.6303661,
+        0.7706453,
+        -0.0935113
+       ],
+       [
+        -0.7224776,
+        0.6845777,
+        -0.0968478
+       ],
+       [
+        -0.7327967,
+        0.6729173,
+        -0.1009515
+       ],
+       [
+        -0.7559163,
+        0.6410381,
+        -0.1328936
+       ]
+      ],
+      "eye": [
+       0.4209082080597639,
+       -20.208905956704644,
+       1.1099999904632571
+      ],
+      "traced": [
+       "POV_125_PIKACHU_union_0_Sphere",
+       "POV_127_union_1_difference_0_Sphere",
+       "POV_125_PIKACHU_union_5_Cone",
+       "POV_127_union_0_Cyl"
+      ]
+     },
+     "name": "Pikachu 2"
     }
    ]
   },
@@ -1542,6 +1725,90 @@
        "go": "nt926dlw"
       }
      ]
+    },
+    {
+     "id": "z8zu39z5",
+     "actions": [
+      {
+       "when": [
+        {
+         "v": "vglupsts",
+         "op": "false"
+        }
+       ],
+       "set": [
+        {
+         "v": "vglupsts",
+         "op": "true"
+        },
+        {
+         "v": "vdf2sg6c",
+         "op": "add",
+         "x": 1
+        }
+       ],
+       "go": null,
+       "text": {
+        "text": "You found a pikachu!",
+        "min": 1,
+        "max": 4
+       }
+      }
+     ],
+     "shape": {
+      "polygon": [
+       [
+        -0.0151108,
+        -0.8651524,
+        -0.5012814
+       ],
+       [
+        0.0389115,
+        -0.6861164,
+        -0.7264504
+       ],
+       [
+        0.0375599,
+        -0.646958,
+        -0.7616
+       ],
+       [
+        -0.2008623,
+        -0.4170982,
+        -0.8863879
+       ],
+       [
+        -0.2989267,
+        -0.407377,
+        -0.8629524
+       ],
+       [
+        -0.4117519,
+        -0.5354218,
+        -0.7374171
+       ],
+       [
+        -0.4683361,
+        -0.7645076,
+        -0.4429328
+       ]
+      ],
+      "eye": [
+       17.53917626091392,
+       -9.787328888175786,
+       1.5100000202655792
+      ],
+      "traced": [
+       "POV_102_PIKACHU_union_0_Sphere",
+       "POV_102_PIKACHU_union_1_Cone",
+       "POV_102_PIKACHU_union_5_Cone",
+       "POV_102_PIKACHU_union_7_Cone",
+       "POV_102_PIKACHU_union_19_Box",
+       "POV_102_PIKACHU_union_2_Cone",
+       "POV_102_PIKACHU_union_3_Cone"
+      ]
+     },
+     "name": "Pikachu 3"
     }
    ]
   },
@@ -1811,7 +2078,43 @@
     {
      "id": "zs280474",
      "shape": {
-      "toward": "nc6n4zgv"
+      "polygon": [
+       [
+        0.0184006,
+        0.9099126,
+        0.4143917
+       ],
+       [
+        0.7546208,
+        0.5087504,
+        0.4143917
+       ],
+       [
+        0.8469136,
+        0.5075631,
+        -0.1584838
+       ],
+       [
+        0.6518147,
+        0.7212621,
+        -0.2343471
+       ],
+       [
+        0.5987928,
+        0.6260812,
+        -0.4994692
+       ],
+       [
+        -0.0339031,
+        0.861045,
+        -0.5073973
+       ]
+      ],
+      "eye": [
+       -2.0744448044440764,
+       -1.1303728836433322,
+       1.1
+      ]
      },
      "actions": [
       {
@@ -1850,7 +2153,53 @@
     {
      "id": "z8zlswts",
      "shape": {
-      "toward": "n3x4yztj"
+      "polygon": [
+       [
+        0.8032076,
+        0.4389732,
+        0.4026911
+       ],
+       [
+        0.8321928,
+        -0.3811759,
+        0.4026911
+       ],
+       [
+        0.871632,
+        -0.4654304,
+        -0.1537274
+       ],
+       [
+        0.8993576,
+        -0.1988771,
+        -0.3893634
+       ],
+       [
+        0.760228,
+        -0.1711173,
+        -0.6267154
+       ],
+       [
+        0.7246503,
+        0.2535491,
+        -0.6407767
+       ],
+       [
+        0.8770753,
+        0.300138,
+        -0.3750415
+       ],
+       [
+        0.8497776,
+        0.5002202,
+        -0.1663063
+       ]
+      ],
+      "eye": [
+       -2.0744448044440764,
+       -1.1303728836433322,
+       1.1
+      ]
      },
      "actions": [
       {
@@ -1859,6 +2208,180 @@
        "go": "n3x4yztj"
       }
      ]
+    },
+    {
+     "id": "ztjlwf0d",
+     "actions": [
+      {
+       "when": [
+        {
+         "v": "vcd6nhjo",
+         "op": "false"
+        }
+       ],
+       "set": [
+        {
+         "v": "vcd6nhjo",
+         "op": "true"
+        },
+        {
+         "v": "vdf2sg6c",
+         "op": "add",
+         "x": 1
+        }
+       ],
+       "go": null,
+       "text": {
+        "text": "You found a pikachu!",
+        "min": 1,
+        "max": 4
+       }
+      }
+     ],
+     "shape": {
+      "polygon": [
+       [
+        0.6678675,
+        0.7012617,
+        -0.2493692
+       ],
+       [
+        0.6191166,
+        0.5754827,
+        -0.5343353
+       ],
+       [
+        0.6842836,
+        0.4193138,
+        -0.5966002
+       ],
+       [
+        0.7049315,
+        0.3744045,
+        -0.6024059
+       ],
+       [
+        0.7562843,
+        0.3106991,
+        -0.5757604
+       ],
+       [
+        0.7914486,
+        0.2910957,
+        -0.5374685
+       ],
+       [
+        0.8685781,
+        0.3164392,
+        -0.3813637
+       ],
+       [
+        0.8300547,
+        0.5266106,
+        -0.1835497
+       ]
+      ],
+      "eye": [
+       -2.0744448044440764,
+       -1.1303728836433322,
+       1.1
+      ],
+      "traced": [
+       "POV_6_PIKACHU_union_0_Sphere",
+       "POV_6_PIKACHU_union_7_Cone",
+       "POV_6_PIKACHU_union_5_Cone",
+       "POV_6_PIKACHU_union_19_Box",
+       "POV_6_PIKACHU_union_1_Cone",
+       "POV_6_PIKACHU_union_2_Cone",
+       "POV_6_PIKACHU_union_12_Sphere",
+       "POV_6_PIKACHU_union_3_Cone"
+      ]
+     },
+     "name": "Pikachu 4"
+    },
+    {
+     "id": "z3fu5h25",
+     "actions": [
+      {
+       "when": [
+        {
+         "v": "votz88x6",
+         "op": "false"
+        }
+       ],
+       "set": [
+        {
+         "v": "votz88x6",
+         "op": "true"
+        },
+        {
+         "v": "vdf2sg6c",
+         "op": "add",
+         "x": 1
+        }
+       ],
+       "go": null,
+       "text": {
+        "text": "You found a pikachu!",
+        "min": 1,
+        "max": 4
+       }
+      }
+     ],
+     "shape": {
+      "polygon": [
+       [
+        0.8093911,
+        -0.2021086,
+        -0.5513965
+       ],
+       [
+        0.7758999,
+        -0.2174329,
+        -0.5922012
+       ],
+       [
+        0.722186,
+        -0.3001912,
+        -0.6231634
+       ],
+       [
+        0.7074067,
+        -0.3730509,
+        -0.6003406
+       ],
+       [
+        0.7215919,
+        -0.6373043,
+        -0.2704594
+       ],
+       [
+        0.8653798,
+        -0.4628114,
+        -0.1921548
+       ],
+       [
+        0.8931421,
+        -0.2196411,
+        -0.3924983
+       ]
+      ],
+      "eye": [
+       -2.0744448044440764,
+       -1.1303728836433322,
+       1.1
+      ],
+      "traced": [
+       "POV_116_PIKACHU_union_0_Sphere",
+       "POV_116_PIKACHU_union_1_Cone",
+       "POV_116_PIKACHU_union_2_Cone",
+       "POV_116_PIKACHU_union_3_Cone",
+       "POV_116_PIKACHU_union_13_Sphere",
+       "POV_116_PIKACHU_union_7_Cone",
+       "POV_116_PIKACHU_union_5_Cone"
+      ]
+     },
+     "name": "Pikachu 5"
     }
    ]
   },
@@ -1886,7 +2409,43 @@
     {
      "id": "zbv89r6e",
      "shape": {
-      "toward": "nc6n4zgv"
+      "polygon": [
+       [
+        -0.7963078,
+        0.4437338,
+        0.4110891
+       ],
+       [
+        -0.1026278,
+        0.9057998,
+        0.4110891
+       ],
+       [
+        -0.0487332,
+        0.8770921,
+        -0.4778437
+       ],
+       [
+        -0.6435966,
+        0.5472526,
+        -0.5350682
+       ],
+       [
+        -0.7365974,
+        0.6350763,
+        -0.2325993
+       ],
+       [
+        -0.8710978,
+        0.4695342,
+        -0.143966
+       ]
+      ],
+      "eye": [
+       2.2931519261078606,
+       -0.9760159938999706,
+       1.0999999999999983
+      ]
      },
      "actions": [
       {
@@ -1912,7 +2471,53 @@
     {
      "id": "zaxoo3z4",
      "shape": {
-      "toward": "ntn9v1y1"
+      "polygon": [
+       [
+        -0.8032076,
+        -0.4389732,
+        0.4026911
+       ],
+       [
+        -0.8321928,
+        0.3811759,
+        0.4026911
+       ],
+       [
+        -0.8804679,
+        0.4493533,
+        -0.1511884
+       ],
+       [
+        -0.914064,
+        0.2094895,
+        -0.3472767
+       ],
+       [
+        -0.8395903,
+        0.1939838,
+        -0.5074036
+       ],
+       [
+        -0.8407845,
+        -0.2175993,
+        -0.4957136
+       ],
+       [
+        -0.9139835,
+        -0.236247,
+        -0.329881
+       ],
+       [
+        -0.8547849,
+        -0.5030116,
+        -0.1277582
+       ]
+      ],
+      "eye": [
+       2.2931519261078606,
+       -0.9760159938999706,
+       1.0999999999999983
+      ]
      },
      "actions": [
       {
@@ -1921,6 +2526,180 @@
        "go": "ntn9v1y1"
       }
      ]
+    },
+    {
+     "id": "zpz9g07y",
+     "actions": [
+      {
+       "when": [
+        {
+         "v": "votz88x6",
+         "op": "false"
+        }
+       ],
+       "set": [
+        {
+         "v": "votz88x6",
+         "op": "true"
+        },
+        {
+         "v": "vdf2sg6c",
+         "op": "add",
+         "x": 1
+        }
+       ],
+       "go": null,
+       "text": {
+        "text": "You found a pikachu!",
+        "min": 1,
+        "max": 4
+       }
+      }
+     ],
+     "shape": {
+      "polygon": [
+       [
+        -0.7350687,
+        -0.6338677,
+        -0.2405947
+       ],
+       [
+        -0.6868641,
+        -0.5119961,
+        -0.5158271
+       ],
+       [
+        -0.7335942,
+        -0.365358,
+        -0.573021
+       ],
+       [
+        -0.7688564,
+        -0.29153,
+        -0.5690959
+       ],
+       [
+        -0.7971719,
+        -0.2557756,
+        -0.5468965
+       ],
+       [
+        -0.8258763,
+        -0.2392823,
+        -0.5105608
+       ],
+       [
+        -0.8976103,
+        -0.2576584,
+        -0.357642
+       ],
+       [
+        -0.8634128,
+        -0.4729174,
+        -0.1756915
+       ]
+      ],
+      "eye": [
+       2.2931519261078606,
+       -0.9760159938999706,
+       1.0999999999999983
+      ],
+      "traced": [
+       "POV_116_PIKACHU_union_0_Sphere",
+       "POV_116_PIKACHU_union_1_Cone",
+       "POV_116_PIKACHU_union_3_Cone",
+       "POV_116_PIKACHU_union_2_Cone",
+       "POV_116_PIKACHU_union_12_Sphere",
+       "POV_116_PIKACHU_union_5_Cone",
+       "POV_116_PIKACHU_union_7_Cone",
+       "POV_116_PIKACHU_union_19_Box"
+      ]
+     },
+     "name": "Pikachu 5"
+    },
+    {
+     "id": "zs0zzp0q",
+     "actions": [
+      {
+       "when": [
+        {
+         "v": "vcd6nhjo",
+         "op": "false"
+        }
+       ],
+       "set": [
+        {
+         "v": "vcd6nhjo",
+         "op": "true"
+        },
+        {
+         "v": "vdf2sg6c",
+         "op": "add",
+         "x": 1
+        }
+       ],
+       "go": null,
+       "text": {
+        "text": "You found a pikachu!",
+        "min": 1,
+        "max": 4
+       }
+      }
+     ],
+     "shape": {
+      "polygon": [
+       [
+        -0.8283566,
+        0.2240984,
+        -0.5134251
+       ],
+       [
+        -0.7999968,
+        0.2400069,
+        -0.5499107
+       ],
+       [
+        -0.7499081,
+        0.3172243,
+        -0.5805227
+       ],
+       [
+        -0.7340563,
+        0.3843299,
+        -0.5598678
+       ],
+       [
+        -0.7440377,
+        0.6219487,
+        -0.244106
+       ],
+       [
+        -0.8691192,
+        0.4618125,
+        -0.1770904
+       ],
+       [
+        -0.9015408,
+        0.240636,
+        -0.3596088
+       ]
+      ],
+      "eye": [
+       2.2931519261078606,
+       -0.9760159938999706,
+       1.0999999999999983
+      ],
+      "traced": [
+       "POV_6_PIKACHU_union_0_Sphere",
+       "POV_6_PIKACHU_union_1_Cone",
+       "POV_6_PIKACHU_union_2_Cone",
+       "POV_6_PIKACHU_union_3_Cone",
+       "POV_6_PIKACHU_union_13_Sphere",
+       "POV_6_PIKACHU_union_7_Cone",
+       "POV_6_PIKACHU_union_5_Cone"
+      ]
+     },
+     "name": "Pikachu 4"
     }
    ]
   },
@@ -2237,10 +3016,56 @@
  "variables": [
   {
    "id": "vvrnfthu",
-   "name": "has cup",
+   "name": "Found cup?",
    "type": "bool",
    "initial": false,
-   "score": true
+   "score": true,
+   "hud": true
+  },
+  {
+   "id": "vaf3gcrf",
+   "name": "Found Pikachu 1",
+   "type": "bool",
+   "initial": false,
+   "score": false
+  },
+  {
+   "id": "vpjc2vxo",
+   "name": "Found Pikachu 2",
+   "type": "bool",
+   "initial": false,
+   "score": false
+  },
+  {
+   "id": "vglupsts",
+   "name": "Found Pikachu 3",
+   "type": "bool",
+   "initial": false,
+   "score": false
+  },
+  {
+   "id": "vcd6nhjo",
+   "name": "Found Pikachu 4",
+   "type": "bool",
+   "initial": false,
+   "score": false
+  },
+  {
+   "id": "vdf2sg6c",
+   "name": "Pikachus Found",
+   "type": "int",
+   "initial": 0,
+   "score": true,
+   "min": 0,
+   "max": 5,
+   "hud": true
+  },
+  {
+   "id": "votz88x6",
+   "name": "Found Pikachu 5",
+   "type": "bool",
+   "initial": false,
+   "score": false
   }
  ],
  "rules": [
@@ -2260,5 +3085,129 @@
    ]
   }
  ],
- "ending": "The end"
+ "ending": "The end",
+ "footstep": "@default/sfx/ready/footstep-grass.wav",
+ "music": [
+  {
+   "id": "mdefault",
+   "file": "@default/music/ready/scott-buckley-moonlight.mp3",
+   "when": []
+  }
+ ],
+ "cursors": {
+  "go": "@default/cursors/ready/footprints.png"
+ },
+ "creditsStatement": "Copyright © 2026 Peter Markley",
+ "hud": [
+  {
+   "id": "hahrwkcc",
+   "name": "Pikachu 1 outline",
+   "image": "icon-pikachu-outline.png",
+   "when": [
+    {
+     "v": "vaf3gcrf",
+     "op": "false"
+    }
+   ]
+  },
+  {
+   "id": "hcqagcfe",
+   "name": "Pikachu 1",
+   "image": "icon-pikachu.png",
+   "when": [
+    {
+     "v": "vaf3gcrf",
+     "op": "true"
+    }
+   ]
+  },
+  {
+   "id": "htls7713",
+   "name": "Pikachu 2 outline",
+   "image": "icon-pikachu-outline.png",
+   "when": [
+    {
+     "v": "vpjc2vxo",
+     "op": "false"
+    }
+   ]
+  },
+  {
+   "id": "hqqltsz6",
+   "name": "Pikachu 2",
+   "image": "icon-pikachu.png",
+   "when": [
+    {
+     "v": "vpjc2vxo",
+     "op": "true"
+    }
+   ]
+  },
+  {
+   "id": "hemahy67",
+   "name": "Pikachu 3 outline",
+   "image": "icon-pikachu-outline.png",
+   "when": [
+    {
+     "v": "vglupsts",
+     "op": "false"
+    }
+   ]
+  },
+  {
+   "id": "hzepyu1r",
+   "name": "Pikachu 3",
+   "image": "icon-pikachu.png",
+   "when": [
+    {
+     "v": "vglupsts",
+     "op": "true"
+    }
+   ]
+  },
+  {
+   "id": "hdaa6srg",
+   "name": "Pikachu 4 outline",
+   "image": "icon-pikachu-outline.png",
+   "when": [
+    {
+     "v": "vcd6nhjo",
+     "op": "false"
+    }
+   ]
+  },
+  {
+   "id": "hts6djt0",
+   "name": "Pikachu 4",
+   "image": "icon-pikachu.png",
+   "when": [
+    {
+     "v": "vcd6nhjo",
+     "op": "true"
+    }
+   ]
+  },
+  {
+   "id": "hil9bf4f",
+   "name": "Pikachu 5 outline",
+   "image": "icon-pikachu-outline.png",
+   "when": [
+    {
+     "v": "votz88x6",
+     "op": "false"
+    }
+   ]
+  },
+  {
+   "id": "haj3edqt",
+   "name": "Pikachu 5",
+   "image": "icon-pikachu.png",
+   "when": [
+    {
+     "v": "votz88x6",
+     "op": "true"
+    }
+   ]
+  }
+ ]
 }

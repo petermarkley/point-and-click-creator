@@ -4,7 +4,9 @@
 //            values: [{id, name}] (enum only; a value is stored as its id), score: show on the score page}
 // test      {v: variable id, op, x}   one line of a condition; a condition is a list of tests that must all hold
 // change    {v: variable id, op, x}
-// action    {when: [tests], set: [changes], go: node id or null, win: bool}
+//            hud: show in the top right corner while playing
+// action    {when: [tests], set: [changes], go: node id or null, win: bool,
+//            text, sound, cursor: optional, described in media.js}
 // A zone has an ordered list of actions. Clicking it does the first one whose condition holds;
 // if none holds the zone is switched off: it does not react to the mouse at all.
 (function () {
@@ -64,6 +66,9 @@
 
   // The action a click on this zone would do now, or null if the zone is switched off
   PNC.outcome = (zone, state) => zone.actions.find((a) => PNC.holds(a.when, state)) || null;
+
+  // Does this action do anything? A cursor on its own does not count.
+  PNC.does = (a) => !!(a.go || a.win || a.set.length || a.text || a.sound);
 
   // Every value a variable can take
   PNC.domain = function (v) {
