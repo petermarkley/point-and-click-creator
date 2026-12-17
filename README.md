@@ -7,7 +7,7 @@ Copyright © 2026 Peter Markley and Katie Markley. Made with help from Claude Co
 
 ## Start
 
-These steps are for macOS. Windows and Linux have not been tested.
+These steps are for macOS. Windows has not been tested.
 
 1. Install [Blender](https://www.blender.org/download/) into Applications. It is tested with Blender 4.5.
 2. Get this repository: use `git clone`, or **Code > Download ZIP** on GitHub and unzip it.
