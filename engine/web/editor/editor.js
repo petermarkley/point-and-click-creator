@@ -1233,7 +1233,7 @@
   const assetInfo = (name) => (status.assets || []).find((k) => k.name === name) || null;
   const assetLabel = (name) => (assetInfo(name) || {}).title || name;
   const OLD_HELPER = "The helper is from an older version. Close its Terminal window and start it again.";
-  const oldHelper = () => !(status.helper >= 3); // HELPER_VERSION in server.py
+  const oldHelper = () => !(status.helper >= 4); // HELPER_VERSION in server.py
   function assetUrl(name) {
     const info = assetInfo(name);
     return info && `/assets/${name.split("/").map(encodeURIComponent).join("/")}?v=${info.time}-${info.bytes}`;
@@ -1362,6 +1362,34 @@
         await api("attribution", { name, attribution: null });
         await loadStatus();
       }), { title: "Delete this missing file's attribution" })));
+    return out;
+  }
+
+  const editAuxiliaryCredit = guard(async (credit) => {
+    if (oldHelper()) throw new Error(OLD_HELPER);
+    await PNC.askAttribution($("attribution"), {
+      heading: credit ? "Edit credit" : "Add credit", action: "Save", auxiliary: true,
+      items: [{ about: credit }],
+      save: ([answer]) => commit(() => {
+        if (credit) Object.assign(credit, answer);
+        else project.auxiliaryCredits = [...(project.auxiliaryCredits || []), answer];
+      }),
+    });
+  });
+  function auxiliaryCreditsSection() {
+    const out = [el("h3", { textContent: "Additional credits" }),
+      el("p", { textContent: "Credit works that are not separate files here, such as models or textures in the Blender scene." })];
+    for (const credit of project.auxiliaryCredits || []) {
+      const label = credit.title + " – " + credit.author;
+      out.push(el("div", { className: "row" },
+        button(label, () => editAuxiliaryCredit(credit), { className: "name", title: "Edit " + label }),
+        el("span", { className: "tag", textContent: credit.heading }),
+        button("×", () => commit(() => {
+          const list = project.auxiliaryCredits.filter((k) => k !== credit);
+          setOptional(project, "auxiliaryCredits", list.length ? list : undefined);
+        }), { className: "remove", title: "Remove this credit", ariaLabel: "Remove " + label })));
+    }
+    out.push(el("div", { className: "buttons" }, button("Add credit", () => editAuxiliaryCredit())));
     return out;
   }
 
@@ -1509,7 +1537,7 @@
     const cursors = PNC.cursorFiles(project, project.nodes);
     if (cursors.length) out.push(el("p", { textContent: "Click each image at the point that should do the clicking." }));
     for (const name of cursors) out.push(cursorPreview(name));
-    out.push(...attributionSection());
+    out.push(...attributionSection(), ...auxiliaryCreditsSection());
     return out;
   }
   function iconPanel(k) {

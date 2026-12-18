@@ -25,7 +25,7 @@ ENGINE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(ENGINE)
 EXAMPLE = "example_game"  # listed after the author's own games, which are named game-001-title
 WEB = os.path.join(ENGINE, "web")
-HELPER_VERSION = 3  # bump when the editor needs something new from this file, and change it in editor.js too
+HELPER_VERSION = 4  # bump when the editor needs something new from this file, and change it in editor.js too
 RENDER_VERSION = 3  # bump when render_job.py changes what an image looks like
 EXPORT_VERSION = 3
 QUALITIES = ("draft", "final")
@@ -39,7 +39,7 @@ NEW_GAME_MUSIC = INCLUDED + "music/ready/scott-buckley-moonlight.mp3"
 NEW_GAME_FOOTSTEP = INCLUDED + "sfx/ready/footstep-concrete.wav"
 NEW_GAME_WIN_SOUND = INCLUDED + "sfx/ready/fanfare.wav"
 NEW_GAME_GO_CURSOR = INCLUDED + "cursors/ready/footprints.png"
-CREDIT_HEADINGS = ("Music", "Sounds", "Images")
+CREDIT_HEADINGS = ("Music", "Sounds", "Images", "CGI assets")
 
 
 class UserError(Exception):
@@ -114,6 +114,18 @@ def attribution_fields(about):
             "license-url": got["licenseUrl"] or None, "author": got["author"], "src-title": got["title"], "attribute": True}
 
 
+def auxiliary_attributions(items):
+    """In-project credits for works that are not separate files in assets/."""
+    if not isinstance(items, list):
+        raise UserError("Additional credits should be a list.")
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("heading") not in CREDIT_HEADINGS:
+            raise UserError("An additional credit needs a heading: " + ", ".join(CREDIT_HEADINGS) + ".")
+        out.append((item["heading"], describe(attribution_fields(item))))
+    return out
+
+
 def read_default_assets():
     """The ready files that default_assets/*/meta.json lists, for every game to use.
     Returns ({name: {path, title, kind, about}}, [problems]). about is from describe()."""
@@ -158,24 +170,16 @@ def read_default_assets():
     return found, problems
 
 
-def credits_for(game, names, included, attributions):
-    """The credits for the files a game uses: [{heading, items}], without empty headings.
+def credits_for(game, names, included, attributions, auxiliary=()):
+    """The credits for the files a game uses, and its additional credits: [{heading, items}].
     An item is {author, title}, and maybe url, license, licenseUrl and edited."""
     tracks = game.get("music", []) + [t for area in game.get("areas", []) for t in area["tracks"]]
     as_music = {t["file"] for t in tracks}
     groups = {heading: {} for heading in CREDIT_HEADINGS}
-    for name in names:
-        if name in included:
-            about, kind, label = included[name]["about"], included[name]["kind"], included[name]["title"]
-        else:
-            key = unicodedata.normalize("NFC", name)
-            if key not in attributions:
-                continue
-            about, label = describe(attributions[key]), name.split("/")[-1]
-            # A game's own sound is music if it is used as a track
-            kind = "Images" if asset_type(name).startswith("image/") else "Music" if name in as_music else "Sounds"
+
+    def add(about, kind, label=""):
         if not about["credited"]:
-            continue
+            return
         item = {"author": about["author"], "title": about["title"] or ("" if about["author"] else label)}
         if about["url"]:
             item["url"] = about["url"]
@@ -189,6 +193,20 @@ def credits_for(game, names, included, attributions):
         key = (item["author"], item["title"], item.get("url", ""), item.get("license", ""))
         if key not in groups[kind] or item.get("edited"):
             groups[kind][key] = item
+
+    for name in names:
+        if name in included:
+            about, kind, label = included[name]["about"], included[name]["kind"], included[name]["title"]
+        else:
+            key = unicodedata.normalize("NFC", name)
+            if key not in attributions:
+                continue
+            about, label = describe(attributions[key]), name.split("/")[-1]
+            # A game's own sound is music if it is used as a track
+            kind = "Images" if asset_type(name).startswith("image/") else "Music" if name in as_music else "Sounds"
+        add(about, kind, label)
+    for heading, about in auxiliary:
+        add(about, heading)
     return [{"heading": heading, "items": [items[key] for key in sorted(items)]} for heading, items in groups.items() if items]
 
 
@@ -264,6 +282,7 @@ class Game:
                 raise UserError("That is not a project.")
             if project.get("rev") != self.load()["rev"]:
                 raise UserError("This project was changed in another window. Reload to get the latest version.", 409)
+            auxiliary_attributions(project.get("auxiliaryCredits", []))  # validate before saving
             project["rev"] += 1
             self.store(project)
             return project["rev"]
@@ -562,7 +581,8 @@ class Game:
         gone = set(assets) - {a["name"] for a in self.assets(included)}
         if gone:
             raise UserError("Missing media files: %s." % ", ".join(sorted(gone)))
-        game["credits"] = credits_for(game, assets, included, self.attributions())
+        auxiliary = auxiliary_attributions(self.load().get("auxiliaryCredits", []))
+        game["credits"] = credits_for(game, assets, included, self.attributions(), auxiliary)
         slug = file_slug(game["title"])
         path = os.path.join(self.dist, slug + ".game")
         with zipfile.ZipFile(path + ".partial", "w", zipfile.ZIP_STORED, strict_timestamps=False) as z:

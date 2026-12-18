@@ -135,13 +135,19 @@ that folder's `meta.json`, and come back to the editor. Media shows any problem 
   license is always credited.
 - Credits list `author` and `src-title`, the title linked to `download-url`. A license other than CC0 is
   named after it, linked to `license-url`, with "edited" if `edited` is true. Only `http` and `https` links are used.
-- Credits are at the bottom of the start and score pages, for the files the game uses, under Music, Sounds
-  and Images. The **Credits statement** in the project panel (shown when no node is selected) is their
-  first line. They are worked out when the game is built, so build again after changing any of it.
+- Credits are at the bottom of the start and score pages, for the files the game uses and any additional
+  credits, under Music, Sounds, Images and CGI assets. The **Credits statement** in the project panel
+  (shown when no node is selected) is their first line. They are worked out when the game is built, so
+  build again after changing any of it.
 - **A game's own files:** tick **Attribute?** when importing one to give its author, title and license.
   To add or change that later, or for a file you copied in, click the file under **Attribution for this
   game's files** at the bottom of Media. It is saved in the game's `assets/meta.json`, in the same form.
   An included sound is Music if it is in `music/`; a game's own is Music if it is used as a track.
+- **Additional credits:** at the bottom of Media, choose **Add credit** to credit work that is part of
+  the game but not a separate imported file, such as a model or texture in the Blender scene. Choose
+  the heading it belongs under, and fill in the same author, title, license and links. Click an entry
+  to edit it or × to remove it. These credits are saved in `project.json` and included every time the
+  game is built, without copying any files.
 - New games get their starting media from the `NEW_GAME_` settings at the top of `engine/server.py`.
 
 ## Deliver a game

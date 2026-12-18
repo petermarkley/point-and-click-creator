@@ -1,4 +1,4 @@
-// The dialog that asks who to credit for imported files. Plain script: adds to window.PNC.
+// The dialog that asks who to credit for imported files and other works. Plain script: adds to window.PNC.
 (function () {
   "use strict";
   const PNC = (globalThis.PNC = globalThis.PNC || {});
@@ -19,6 +19,7 @@
     ["CC BY-NC-ND 4.0", CC + "licenses/by-nc-nd/4.0/"],
   ];
   const OTHER = "other";
+  const CREDIT_HEADINGS = ["Music", "Sounds", "Images", "CGI assets"];
   let count = 0; // for pairing labels with inputs
 
   function el(tag, props, ...children) {
@@ -38,29 +39,32 @@
     return /^https?:\/\/[^\s/]+\.\S+$/i.test(t) ? t : null;
   }
 
-  // The inputs for one file. read() gives {value} or {error, input}.
-  function fileForm(name, about) {
+  // The inputs for one credit. read() gives {value} or {error, input}.
+  function creditForm(name, about, auxiliary) {
     const had = about || {}, known = LICENSES.find(([k, url]) => k === had.license && (!had.licenseUrl || had.licenseUrl === url));
-    const on = el("input", { type: "checkbox", checked: !!had.credited });
-    const author = el("input", { value: had.author || "", autocomplete: "off" });
-    const title = el("input", { value: had.title || "", autocomplete: "off", placeholder: "What its creator called it" });
+    const on = auxiliary ? null : el("input", { type: "checkbox", checked: !!had.credited });
+    const heading = auxiliary && el("select", {}, ...CREDIT_HEADINGS.map((k) => el("option", { value: k, textContent: k })));
+    if (heading) heading.value = had.heading || "CGI assets";
+    const author = el("input", { value: had.author || "", autocomplete: "off", maxLength: 1000 });
+    const title = el("input", { value: had.title || "", autocomplete: "off", maxLength: 1000, placeholder: "What its creator called it" });
     const license = el("select", {}, el("option", { value: "", textContent: "Choose a license" }),
       ...LICENSES.map(([k]) => el("option", { value: k, textContent: k })), el("option", { value: OTHER, textContent: "Other" }));
     license.value = known ? known[0] : had.license ? OTHER : "";
-    const otherName = el("input", { value: known ? "" : had.license || "", autocomplete: "off", placeholder: "For example: Used with permission" });
-    const otherUrl = el("input", { value: known ? "" : had.licenseUrl || "", autocomplete: "off", placeholder: "Optional" });
-    const source = el("input", { value: had.url || "", autocomplete: "off", placeholder: "The page you found it on" });
+    const otherName = el("input", { value: known ? "" : had.license || "", autocomplete: "off", maxLength: 1000, placeholder: "For example: Used with permission" });
+    const otherUrl = el("input", { value: known ? "" : had.licenseUrl || "", autocomplete: "off", maxLength: 1000, placeholder: "Optional" });
+    const source = el("input", { value: had.url || "", autocomplete: "off", maxLength: 1000, placeholder: "The page you found it on" });
     const edited = el("input", { type: "checkbox", checked: !!had.edited });
     const other = el("div", {}, row("License name", otherName), row("License link", otherUrl));
     const details = el("div", {}, row("Author", author), row("Title", title), row("License", license), other, row("Source link", source),
-      el("label", { className: "check" }, edited, "I edited this file"));
-    const show = () => { details.hidden = !on.checked; other.hidden = license.value !== OTHER; };
-    on.onchange = () => { show(); if (on.checked) author.focus(); };
+      el("label", { className: "check" }, edited, auxiliary ? "I edited this work" : "I edited this file"));
+    const show = () => { details.hidden = !!on && !on.checked; other.hidden = license.value !== OTHER; };
+    if (on) on.onchange = () => { show(); if (on.checked) author.focus(); };
     license.onchange = show;
     show();
 
     function read() {
-      if (!on.checked) return { value: null };
+      if (on && !on.checked) return { value: null };
+      if (heading && !CREDIT_HEADINGS.includes(heading.value)) return { error: "Choose a credits heading.", input: heading };
       const custom = license.value === OTHER, licenseName = custom ? otherName.value.trim() : license.value;
       const url = link(source.value), licenseUrl = custom ? link(otherUrl.value) : (LICENSES.find(([k]) => k === licenseName) || [])[1];
       if (!author.value.trim()) return { error: "Enter the author.", input: author };
@@ -68,17 +72,23 @@
       if (!licenseName) return { error: custom ? "Enter the license's name." : "Choose the license.", input: custom ? otherName : license };
       if (licenseUrl === null) return { error: "The license link is not a web address.", input: otherUrl };
       if (url === null) return { error: "The source link is not a web address.", input: source };
-      return { value: { author: author.value.trim(), title: title.value.trim(), license: licenseName, licenseUrl, url, edited: edited.checked } };
+      if (licenseUrl && licenseUrl.length > 1000) return { error: "The license link is too long.", input: otherUrl };
+      if (url.length > 1000) return { error: "The source link is too long.", input: source };
+      const value = { author: author.value.trim(), title: title.value.trim(), license: licenseName, licenseUrl, url, edited: edited.checked };
+      if (heading) value.heading = heading.value;
+      return { value };
     }
     const box = el("div", { className: "attribution-file" },
-      el("div", { className: "attribution-name", textContent: name }),
-      el("label", { className: "check" }, on, "Attribute?"), details);
+      ...(auxiliary ? [row("Heading", heading)] : [
+        el("div", { className: "attribution-name", textContent: name }),
+        el("label", { className: "check" }, on, "Attribute?")]), details);
     return { name, box, read };
   }
 
-  // Ask about files: items are {name, about}. save gets one answer per item, null where Attribute? is off,
+  // Items are {name, about}; for auxiliary credits, about also has a heading and no Attribute? checkbox.
+  // save gets one answer per item, null where Attribute? is off,
   // and its errors show in the dialog. Resolves true once saved, false if cancelled.
-  PNC.askAttribution = function (dialog, { heading, action, items, save }) {
+  PNC.askAttribution = function (dialog, { heading, action, items, save, auxiliary = false }) {
     return new Promise((resolve) => {
       let saving = false, saved = false;
       // Not left to the close event: that waits for a frame, and can arrive after the dialog's next opening
@@ -88,13 +98,14 @@
         dialog.replaceChildren();
         resolve(saved);
       };
-      const forms = items.map((k) => fileForm(k.name, k.about));
+      const forms = items.map((k) => creditForm(k.name, k.about, auxiliary));
       const error = el("p", { className: "bad", role: "alert" });
       const cancel = el("button", { type: "button", textContent: "Cancel", onclick: finish });
       const ok = el("button", { type: "submit", className: "primary", textContent: action });
       const form = el("form", { noValidate: true },
         el("h2", { id: "attribution-heading", textContent: heading }),
-        el("p", { textContent: "Turn on Attribute? for work by someone who should be credited, such as Creative Commons work. Its author, title and license links go in the game's credits." }),
+        el("p", { textContent: auxiliary ? "Credit a work that is part of the game but not a file managed here."
+          : "Turn on Attribute? for work by someone who should be credited, such as Creative Commons work. Its author, title and license links go in the game's credits." }),
         el("div", { className: "attribution-files" }, ...forms.map((k) => k.box)),
         error, el("div", { className: "buttons" }, cancel, ok));
       form.onsubmit = async (e) => {
