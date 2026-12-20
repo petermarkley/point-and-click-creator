@@ -18,16 +18,18 @@
     const r = [Math.cos(yaw), -Math.sin(yaw), 0];
     return { f, r, u: cross(r, f) };
   };
+  // A camera usually has its axes worked out from yaw and pitch. A closeup's gives them as cam.basis instead.
+  PNC.camBasis = (cam) => cam.basis || PNC.basis(cam.yaw, cam.pitch);
   PNC.yawPitch = (d) => ({ yaw: Math.atan2(d[0], d[1]), pitch: Math.asin(clamp(d[2], -1, 1)) });
 
   PNC.screenToDir = function (cam, x, y, w, h) {
-    const { f, r, u } = PNC.basis(cam.yaw, cam.pitch), t = Math.tan(cam.fov / 2);
+    const { f, r, u } = PNC.camBasis(cam), t = Math.tan(cam.fov / 2);
     return norm(mix(f, r, 1, ((2 * x - w) / h) * t, u, (1 - (2 * y) / h) * t));
   };
 
   // Where a direction appears on screen, or null if it is behind the camera
   PNC.dirToScreen = function (cam, d, w, h) {
-    const { f, r, u } = PNC.basis(cam.yaw, cam.pitch), k = h / 2 / Math.tan(cam.fov / 2), z = dot(d, f);
+    const { f, r, u } = PNC.camBasis(cam), k = h / 2 / Math.tan(cam.fov / 2), z = dot(d, f);
     return z < 0.02 ? null : [w / 2 + (dot(d, r) / z) * k, h / 2 - (dot(d, u) / z) * k];
   };
 
@@ -68,7 +70,7 @@
 
   // Screen outline of a spherical polygon, clipped to what is in front of the camera.
   PNC.projectPolygon = function (cam, polygon, w, h) {
-    const { f, r, u } = PNC.basis(cam.yaw, cam.pitch), k = h / 2 / Math.tan(cam.fov / 2), NEAR = 0.02;
+    const { f, r, u } = PNC.camBasis(cam), k = h / 2 / Math.tan(cam.fov / 2), NEAR = 0.02;
     const pts = [];
     polygon.forEach((a, i) => {
       const b = polygon[(i + 1) % polygon.length], ang = Math.acos(clamp(dot(a, b), -1, 1));
@@ -172,12 +174,15 @@
   PNC.zoneAt = (dir, zones) => zones.find((z) => PNC.insidePolygon(dir, z.polygon)) || null;
 
   // Mouse, touch, wheel and arrow-key looking, shared by player and editor.
-  // on: {change(), click(x, y, event), hover(x, y, event), enabled(), grab(x, y)}
+  // on: {change(), click(x, y, event), hover(x, y, event), enabled(), grab(x, y), move(dYaw, dPitch, zoom)}
+  // move may take over looking about (a closeup does): it gets the turn and the factor to widen the field of view
+  // by, and returns true if it dealt with them.
   // grab may return {move(x, y), end(moved)} to take over a drag that would otherwise turn the view.
   PNC.lookControls = function (el, cam, on) {
     let drag = null;
     const enabled = () => !on.enabled || on.enabled();
     const turn = (dx, dy) => {
+      if (on.move && on.move(dx, dy, 1)) return;
       cam.yaw += dx;
       cam.pitch = clamp(cam.pitch + dy, -89 * DEG, 89 * DEG);
       on.change();
@@ -215,7 +220,9 @@
     el.addEventListener("wheel", (e) => {
       if (!enabled()) return;
       e.preventDefault();
-      cam.fov = clamp(cam.fov * Math.exp(clamp(e.deltaY, -100, 100) * 0.0015), 30 * DEG, 95 * DEG);
+      const zoom = Math.exp(clamp(e.deltaY, -100, 100) * 0.0015);
+      if (on.move && on.move(0, 0, zoom)) return;
+      cam.fov = clamp(cam.fov * zoom, 30 * DEG, 95 * DEG);
       on.change();
     }, { passive: false });
     window.addEventListener("keydown", (e) => {

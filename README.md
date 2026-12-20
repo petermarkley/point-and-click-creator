@@ -68,6 +68,39 @@ when it renders, so changing any of them makes that node's renders out of date.
 - The aperture follows Blender's camera, whose lens is 50 mm, so scenes built at a small scale need a much smaller
   f-stop than a photographer would use. Try a low f-stop and compare renders.
 
+## Closeups
+
+A closeup is a node with a fixed view, for looking at one thing more closely: a mailbox, a trapdoor. In the node
+view, tick **Make closeup** in the node panel.
+
+- **Parent:** the node it backs out to. Its own position is separate: put it nearer the subject than the parent.
+- **Set view:** look at the subject, zoom and pan until it fills the window as you want the player to see it,
+  then click **Set view**. The amber outline is that frame and the dashed one is the margin round it.
+  The view can face any way, including straight up or down.
+- **Margin:** how much more than the frame the player can look at, as a share of its size on each side.
+- **Resolution:** how many times more pixels per degree than an ordinary node. Only the part of the
+  panorama the frame and margin cover is rendered, at that resolution. Frames wider than about 170° are refused.
+- **Getting in:** give the parent a zone that goes to the closeup, as for any node. The Connect tool makes just that
+  one zone, with no way back, since the closeup has its own. A closeup can also have zones to other nodes, and other nodes can have
+  zones into it. If the closeup stands where the parent does, the automatic zone is the frame's shape.
+- **Getting out:** the player backs out with the **< Back** button, the Escape key, or by pushing the view out through
+  the margin. Looking within the frame is free. The margin pushes back harder towards its outer edge, and
+  letting go in it eases the view back. Select **< Back** in the node view or its list to give it outcomes like any zone's:
+  conditions, variable changes, text, sound. It always leads to the parent. If no outcome holds, Back is off
+  and the edge is a wall. The player arrives in the parent facing the middle of the zone that led in.
+- **Windows:** the player sees the whole frame where the window's shape allows. A window much wider or taller than
+  the frame sees a little less, so that it never starts near the edge. Set the view in a window shaped like the one
+  the game will be played in.
+- Going in and out is silent, unless an outcome or its connection has its own sound. Music carries on from the
+  parent unless the closeup has its own. Everything else works as for any node, including visibility
+  rules, which only count what the closeup can see.
+- Moving nodes does not change a closeup's view. Moving a closeup makes its renders out of date.
+
+## Arriving
+
+In the player the first view of a node faces away from the middle of the zone that leads back to where the player
+came from. Without such a zone it is the heading of the move.
+
 ## Click zones
 
 - **Automatic zones** come from Connect and follow both nodes. **Size (%)** makes one bigger or

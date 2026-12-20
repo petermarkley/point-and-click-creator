@@ -85,7 +85,7 @@
       return small;
     }
     draw(cam, aspect) {
-      const gl = this.gl, b = PNC.basis(cam.yaw, cam.pitch), t = Math.tan(cam.fov / 2), crop = this.crop;
+      const gl = this.gl, b = PNC.camBasis(cam), t = Math.tan(cam.fov / 2), crop = this.crop;
       const loc = crop ? this.cropLoc : this.loc;
       gl.disable(gl.DEPTH_TEST);
       gl.useProgram(crop ? this.cropProg : this.prog);
