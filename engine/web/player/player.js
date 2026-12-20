@@ -154,6 +154,12 @@
     if (z !== hovered) { hovered = z; draw(); }
   }
 
+  // The yaw and pitch to start with in a node, arriving from another
+  function arrive(from, to) {
+    const v = PNC.arrivalView(game.nodes[to].zones, from, game.nodes[from].position, game.nodes[to].position, cam.yaw);
+    return [v.yaw, v.pitch];
+  }
+
   function click(x, y) {
     if (speech) { if (speech.ready) hush(); return; }
     const zone = !moving && zoneUnder(x, y);
@@ -165,7 +171,7 @@
       playing = false; // the clock stops at the winning click
       if (!a.text) return win(playedFor);
     } else save();
-    const shown = a.go ? enter(a.go, PNC.arrivalYaw(game.nodes[here].position, game.nodes[a.go].position, cam.yaw), 0)
+    const shown = a.go ? enter(a.go, ...arrive(here, a.go))
       : enter(here); // a variable may have changed what this node looks like
     shown.then(() => {
       if (a.text && game === inGame) say(a.text, a.win ? () => win(playedFor) : null);

@@ -119,6 +119,11 @@
   // size scales it (1 is the default). It never grows past about 110 degrees across.
   PNC.towardPolygon = function (from, to, size = 1) {
     const a = PNC.position(from), b = PNC.position(to);
+    // A closeup standing (nearly) where the node does has no direction from it, but its frame is just where it appears
+    if (to.closeup && to.closeup.view && Math.hypot(...sub(b, a)) < 0.2 * Math.max(from.eye, to.eye)) {
+      const { yaw, pitch, tx, ty } = to.closeup.view, { f, r, u } = PNC.basis(yaw, pitch);
+      return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => norm(mix(f, r, 1, x * tx * size, u, y * ty * size)));
+    }
     const d = sub([b[0], b[1], b[2] - to.eye / 2], a), dist = Math.hypot(...d) || 1;
     const half = Math.atan((0.6 * to.eye) / dist), k = 3 * size;
     const tv = Math.tan(Math.min(55 * DEG, k * clamp(half, 5 * DEG, 20 * DEG)));
@@ -132,6 +137,27 @@
   PNC.arrivalYaw = function (from, to, yaw) {
     const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
     return Math.hypot(dx, dy) > 0.1 * Math.abs(dz) && Math.hypot(dx, dy) > 1e-6 ? Math.atan2(dx, dy) : yaw;
+  };
+
+  // The middle of a zone, as a direction
+  PNC.zoneCenter = (polygon) => norm(polygon.reduce((v, p) => [v[0] + p[0], v[1] + p[1], v[2] + p[2]], [0, 0, 0]));
+
+  // Where the view starts on arriving at a node from another. zones: the destination's, as {polygon, actions}.
+  // The player faces away from the middle of the zone that leads back to where they came from, level, so that
+  // a zone dragged round a corner still decides. Without such a zone it is the heading of the move.
+  // Backing out of a closeup (closeupView: its {yaw, pitch}) the player instead faces the middle of that zone,
+  // or the middle of the closeup's frame if there is none.
+  PNC.arrivalView = function (zones, fromId, fromPosition, toPosition, yaw, closeupView) {
+    const back = zones.find((z) => z.actions.some((a) => a.go === fromId));
+    if (closeupView) {
+      if (!back) return { yaw: closeupView.yaw, pitch: closeupView.pitch };
+      return PNC.yawPitch(PNC.zoneCenter(back.polygon));
+    }
+    if (back) {
+      const c = PNC.zoneCenter(back.polygon);
+      if (Math.hypot(c[0], c[1]) > 1e-6) return { yaw: Math.atan2(-c[0], -c[1]), pitch: 0 };
+    }
+    return { yaw: PNC.arrivalYaw(fromPosition, toPosition, yaw), pitch: 0 };
   };
 
   // First match wins, so callers order zones from front to back.

@@ -34,9 +34,14 @@
   };
 
   PNC.connection = (game, a, b) => (game.footsteps || []).find((k) => k.between.includes(a) && k.between.includes(b)) || null;
+  // A node of a game: the editor has a list of them, the player a table
+  PNC.nodeOf = (game, id) => (Array.isArray(game.nodes) ? game.nodes.find((n) => n.id === id) : game.nodes[id]) || null;
+  // Going into or out of a closeup makes no sound, unless that connection has its own
   PNC.footstep = function (game, a, b) {
     const own = PNC.connection(game, a, b);
-    return own ? own.sound : game.footstep || "";
+    if (own) return own.sound;
+    const p = PNC.nodeOf(game, a), q = PNC.nodeOf(game, b);
+    return (p && p.closeup) || (q && q.closeup) ? "" : game.footstep || "";
   };
   // An outcome's own sound replaces the footstep or winning sound
   PNC.clickSound = (game, from, action) =>

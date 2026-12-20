@@ -203,8 +203,30 @@
   const goesTo = (z) => [z.shape.toward, ...z.actions.map((a) => a.go)].filter(Boolean);
   const leads = (a, b) => a.zones.find((z) => goesTo(z).includes(b.id));
   const does = PNC.does;
+  // Closeup nodes: node.closeup = {parent, view: {yaw, pitch, tx, ty}, margin, scale, back}. view is the frame the
+  // player sees, as the direction of its middle and the tangents of its half-width and half-height. back is
+  // a zone without an outline: its outcomes happen when the player backs out, and always lead to the parent.
+  const parentOf = (n) => (n.closeup ? nodeById(n.closeup.parent) : null);
+  const withBack = (n) => (n.closeup ? [...n.zones, n.closeup.back] : n.zones);
+  const BACK = "@back";
+  // Is a a closeup of b, however many closeups deep?
+  function within(a, b) {
+    for (let k = a, i = 0; k && k.closeup && i < 50; k = parentOf(k), i++) if (k.closeup.parent === b.id) return true;
+    return false;
+  }
+  // The music setting a node plays by: a closeup with none of its own carries on from its parent
+  function musicOf(n) {
+    for (let k = n, i = 0; k && i < 50; k = parentOf(k), i++) if (!k.closeup || k.music !== undefined) return k.music;
+    return undefined;
+  }
   function connect(a, b) {
     if (a === b) return;
+    if (a.closeup || b.closeup) { // one way, from the first node to the second. Backing out is the closeup's own Back.
+      if (a.closeup && a.closeup.parent === b.id) return toast(`${a.name} backs out to ${b.name} with its Back button.`);
+      if (b.closeup && b.closeup.parent === a.id && leads(a, b)) return toast(`${a.name} already leads to ${b.name}.`);
+      if (leads(a, b)) return toast(`${a.name} already leads to ${b.name}.`);
+      return commit(() => { a.zones.push({ id: newId("z"), shape: { toward: b.id }, actions: [{ when: [], set: [], go: b.id }] }); });
+    }
     if (leads(a, b) && leads(b, a)) return toast(`${a.name} and ${b.name} are already connected.`);
     commit(() => {
       for (const [p, q] of [[a, b], [b, a]])
@@ -226,6 +248,10 @@
       for (const n of project.nodes) {
         n.zones = n.zones.filter((z) => z.shape.toward !== node.id);
         for (const z of n.zones) for (const a of z.actions) if (a.go === node.id) a.go = null; // keep hand-drawn outlines
+        if (n.closeup && n.closeup.parent === node.id) { // a closeup with no parent is a problem for the checks to report
+          n.closeup.parent = null;
+          for (const a of n.closeup.back.actions) a.go = null;
+        }
       }
       if (project.start && project.start.node === node.id)
         project.start = project.nodes.length ? { node: project.nodes[0].id, yaw: 0, pitch: 0 } : null;
@@ -402,6 +428,7 @@
     const out = [];
     for (const r of project.rules) if (r.when.some(test)) out.push(`Rule "${r.name}"`);
     for (const n of project.nodes) for (const z of zonesOf(n)) if (z.zone.actions.some((a) => a.when.some(test) || a.set.some(test))) out.push(`${n.name}: ${z.name}`);
+    for (const n of project.nodes) if (n.closeup && n.closeup.back.actions.some((a) => a.when.some(test) || a.set.some(test))) out.push(`${n.name}: Back`);
     for (const k of project.hud || []) if (k.when.some(test)) out.push(`HUD icon "${k.name}"`);
     if ((project.music || []).some((t) => t.when.some(test))) out.push("The game's music");
     for (const k of project.areas || []) if (k.tracks.some((t) => t.when.some(test))) out.push(`Music for "${k.name}"`);
@@ -429,7 +456,7 @@
     for (let i = 0; i < queue.length; i++) {
       if (seen.size > CHECK_LIMIT) { complete = false; break; }
       const k = queue[i], { node, state } = seen.get(k);
-      for (const z of node.zones) {
+      for (const z of withBack(node)) {
         const a = PNC.outcome(z, state);
         if (!a) continue;
         happened.add(a);
@@ -444,7 +471,7 @@
     while (back.length) for (const b of seen.get(back.pop()).back) if (!canWin.has(b)) { canWin.add(b); back.push(b); }
 
     const describe = (s) => vars.map((v) => `${v.name} ${v.type === "bool" ? String(s[v.id]) : PNC.showValue(v, s[v.id])}`).join(", ");
-    const anyWin = project.nodes.some((n) => n.zones.some((z) => z.actions.some((a) => a.win)));
+    const anyWin = project.nodes.some((n) => withBack(n).some((z) => z.actions.some((a) => a.win)));
     if (!anyWin) problem("No zone wins the game yet. Give one an outcome that wins.");
     else if (!wins.length && complete) problem("The player can never win: no winning outcome can be reached.");
     else {
@@ -461,6 +488,8 @@
       for (const n of project.nodes) if (!reached.has(n.id)) problem(`${n.name} can never be reached.`, { node: n.id });
       for (const n of project.nodes) {
         if (!reached.has(n.id)) continue;
+        if (n.closeup && !parentOf(n)) problem(`${n.name} is a closeup but has no parent to back out to.`, { node: n.id });
+        else if (n.closeup && !n.closeup.back.actions.some((a) => happened.has(a))) problem(`${n.name}: Back can never be used.`, { node: n.id, zone: BACK });
         for (const z of zonesOf(n)) {
           if (!z.does) continue;
           const used = z.zone.actions.filter((a) => happened.has(a));
@@ -471,7 +500,7 @@
         }
       }
     } else note(`Stopped after ${CHECK_LIMIT.toLocaleString()} situations, so unreachable nodes and zones are not listed. Narrower number ranges make the game quicker to check.`);
-    for (const v of vars) if (!project.nodes.some((n) => n.zones.some((z) => z.actions.some((a) => a.set.some((c) => c.v === v.id)))))
+    for (const v of vars) if (!project.nodes.some((n) => withBack(n).some((z) => z.actions.some((a) => a.set.some((c) => c.v === v.id)))))
       note(`Nothing changes "${v.name}", so it always stays ${v.type === "bool" ? String(v.initial) : PNC.showValue(v, v.initial)}.`);
     for (const r of project.rules) if (!r.objects.length && !r.collections.length) note(`Rule "${r.name}" has no objects.`);
     for (const k of project.hud || []) if (!k.image) note(`HUD icon "${k.name}" has no image, so it is left out of the game.`);
@@ -503,7 +532,7 @@
   // ---------- packaging ----------
   // The media part of game.json, without what the game can never use
   function gameMedia() {
-    const used = new Set(project.nodes.map((n) => n.music));
+    const used = new Set(project.nodes.map(musicOf));
     const joined = ([a, b]) => { const p = nodeById(a), q = nodeById(b); return !!(p && q && (leads(p, q) || leads(q, p))); };
     const out = {
       footstep: project.footstep || "", winSound: project.winSound || "", creditsStatement: project.creditsStatement || "",
@@ -516,7 +545,7 @@
       const s = project[key] || {}, kept = { ...(s.image ? { image: s.image } : {}), ...(s.text ? { text: s.text } : {}) };
       if (s.image || s.text) out[key] = kept;
     }
-    out.assets = PNC.assetsUsed(out, project.nodes.map((n) => ({ zones: n.zones.filter((z) => z.actions.some(does)) })));
+    out.assets = PNC.assetsUsed(out, project.nodes.map((n) => ({ zones: withBack(n).filter((z) => z.actions.some(does)) })));
     return out;
   }
   const build = guard(async () => {
@@ -537,7 +566,9 @@
         // zones that can never do anything are left out
         const zones = zonesOf(n).filter((z) => z.does).map((z) => ({ polygon: z.polygon, actions: z.zone.actions }));
         nodes[n.id] = { position: PNC.position(n), lit: (n.plan && n.plan.lit) || [], images, zones };
-        if (n.music) nodes[n.id].music = n.music;
+        if (musicOf(n)) nodes[n.id].music = musicOf(n);
+        if (n.closeup) nodes[n.id].closeup = { parent: n.closeup.parent, view: n.closeup.view, margin: n.closeup.margin, scale: n.closeup.scale,
+          back: { actions: n.closeup.back.actions } };
       }
       if (unrendered.length) throw new Error(`Render these first: ${unrendered.join(", ")}.`);
       const media = gameMedia();
@@ -594,6 +625,7 @@
       else if (scene) scene.drawFrom(PNC.position(current()), cam, w / h, hider(viewHidden()));
       if (focusPreview && scene) scene.drawFocusSphere(PNC.position(current()), cam, w / h, hider(viewHidden()), Math.max(0.01, PNC.focusOf(project, current()).distance), source !== "preview" && !!pano.tex);
       drawZones(w, h);
+      if (current().closeup) drawCloseup(w, h);
     }
   }
   function label(text, x, y, color = "#fff") {
@@ -633,11 +665,12 @@
       ink.fillStyle = color; ink.fill();
     }
     if (tool === "connect" && connectFrom && mouse) line(toScreen(nodeById(connectFrom)), mouse, "#f2b632", [4, 4]);
+    for (const n of project.nodes) if (n.closeup && parentOf(n)) line(toScreen(n), toScreen(parentOf(n)), "#a9a593", [2, 5]); // where Back leads
     for (const n of project.nodes) {
       const [x, y] = toScreen(n), on = n.id === selected || n.id === connectFrom, above = n.floor > cut;
       ink.globalAlpha = above ? 0.45 : 1;
       ink.beginPath();
-      ink.arc(x, y, 8, 0, 7);
+      if (n.closeup) ink.rect(x - 7, y - 7, 14, 14); else ink.arc(x, y, 8, 0, 7);
       ink.fillStyle = on ? "#f2b632" : "#fff";
       ink.fill();
       ink.lineWidth = 2.5;
@@ -665,6 +698,29 @@
     ink.arc(...p, radius, 0, 7);
     ink.fillStyle = fill; ink.fill();
     ink.lineWidth = 2; ink.strokeStyle = "#16181b"; ink.stroke();
+  }
+  // The frame of a closeup and the margin round it, and the Back button as the player sees it
+  const backRect = (h) => [14, h - 46, 84, 30];
+  const backAt = (x, y) => { const n = current(), r = backRect(overlay.clientHeight); return !!(n && n.closeup && x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]); };
+  function drawCloseup(w, h) {
+    const n = current(), c = n.closeup, { f, r, u } = PNC.basis(c.view.yaw, c.view.pitch), k = 1 + 2 * c.margin, STEPS = 24;
+    const tangent = (x, y) => PNC.norm([0, 1, 2].map((i) => f[i] + x * r[i] + y * u[i]));
+    const angles = (lon, lat) => [0, 1, 2].map((i) => Math.cos(lat) * (Math.cos(lon) * f[i] + Math.sin(lon) * r[i]) + Math.sin(lat) * u[i]);
+    const along = (a, b, make) => Array.from({ length: STEPS }, (_, i) => make(a[0] + ((b[0] - a[0]) * i) / STEPS, a[1] + ((b[1] - a[1]) * i) / STEPS));
+    const { tx, ty } = c.view, A = Math.atan(tx * k), B = Math.atan(ty * k);
+    const box = [...along([-tx, ty], [tx, ty], tangent), ...along([tx, ty], [tx, -ty], tangent), ...along([tx, -ty], [-tx, -ty], tangent), ...along([-tx, -ty], [-tx, ty], tangent)];
+    const edge = [...along([-A, B], [A, B], angles), ...along([A, B], [A, -B], angles), ...along([A, -B], [-A, -B], angles), ...along([-A, -B], [-A, B], angles)];
+    trail(PNC.projectPolygon(cam, edge, w, h), true, null, "rgba(255,255,255,.7)", [8, 6]);
+    trail(PNC.projectPolygon(cam, box, w, h), true, null, "#f2b632");
+    const p = PNC.dirToScreen(cam, tangent(-tx, ty), w, h);
+    if (p) label("Frame the player sees", Math.max(6, Math.min(w - 150, p[0] + 4)), Math.max(38, Math.min(h - 8, p[1] - 6)), "#f2b632");
+    const [x, y, bw, bh] = backRect(h), on = selectedZone === BACK, off = !PNC.outcome(c.back, testValues());
+    ink.fillStyle = on ? "rgba(242,182,50,.35)" : "rgba(11,13,15,.7)";
+    ink.fillRect(x, y, bw, bh);
+    ink.lineWidth = 2; ink.strokeStyle = on ? "#f2b632" : "#fff"; ink.setLineDash(off ? [5, 3] : []);
+    ink.strokeRect(x, y, bw, bh); ink.setLineDash([]);
+    ink.fillStyle = on ? "#f2b632" : "#fff";
+    ink.fillText("< Back", x + (bw - ink.measureText("< Back").width) / 2, y + bh / 2 + 4);
   }
   function drawZones(w, h) {
     const list = zonesOf(current()), chosen = list.find((z) => z.id === selectedZone);
@@ -725,7 +781,8 @@
       if (!project.start) return toast("Add a node first.");
       selected = project.start.node;
     }
-    if (v === "node" && view !== "node" && project.start && project.start.node === selected) {
+    if (v === "node" && view !== "node" && current().closeup) lookAtFrame(current());
+    else if (v === "node" && view !== "node" && project.start && project.start.node === selected) {
       cam.yaw = project.start.yaw;
       cam.pitch = project.start.pitch;
     }
@@ -735,10 +792,16 @@
     refresh();
     showPano();
   }
+  // Look at a closeup the way the player starts out
+  function lookAtFrame(n) {
+    const v = n.closeup.view;
+    Object.assign(cam, { yaw: v.yaw, pitch: PNC.clamp(v.pitch, -89 * DEG, 89 * DEG), fov: PNC.clamp(2 * Math.atan(v.ty * (1 + 2 * n.closeup.margin) * 1.1), 20 * DEG, 95 * DEG) }); // wide enough to see the margin too
+  }
   function goTo(id) {
     const from = current(), to = nodeById(id);
-    cam.yaw = PNC.arrivalYaw(PNC.position(from), PNC.position(to), cam.yaw);
-    cam.pitch = 0;
+    const out = from.closeup && from.closeup.parent === to.id ? from.closeup.view : null;
+    Object.assign(cam, PNC.arrivalView(zonesOf(to).filter((z) => z.does).map((z) => ({ polygon: z.polygon, actions: z.zone.actions })), from.id, PNC.position(from), PNC.position(to), cam.yaw, out));
+    if (to.closeup) lookAtFrame(to);
     selected = id;
     resetZoneTools();
     selectedZone = null;
@@ -929,7 +992,8 @@
     words.onchange = least.onchange = most.onchange = store;
     return [words, row];
   }
-  function outcomesEditor(n, zone, z) {
+  // back: the parent, when these are a closeup's Back outcomes, which always lead there
+  function outcomesEditor(n, zone, z, back) {
     const many = zone.actions.length > 1, out = [el("h3", { textContent: "When clicked" })];
     if (many) out.push(el("p", { textContent: "The first outcome whose conditions hold is the one that happens. If none hold, the zone is off and the player cannot click it." }));
     zone.actions.forEach((a, i) => {
@@ -940,6 +1004,7 @@
       ...project.nodes.filter((k) => k !== n).map((k) => el("option", { value: k.id, textContent: "Go to " + k.name })),
       el("option", { value: "win", textContent: "Win the game" }));
       then.value = a.win ? "win" : a.go || "";
+      const thenField = back ? el("p", { textContent: back.parent ? "Back out to " + back.parent.name : "Back out (no parent yet)" }) : then;
       out.push(el("div", { className: "outcome" + (z.now === a ? " now" : "") },
         el("div", { className: "outcome-head" },
           el("strong", { textContent: many ? `Outcome ${i + 1}` : "Outcome" }),
@@ -948,7 +1013,7 @@
           many && button("×", () => commit(() => zone.actions.splice(i, 1)), { className: "remove", title: "Remove this outcome" })),
         el("div", { className: "sub", textContent: "If" }), testsEditor(a.when, "Always."),
         el("div", { className: "sub", textContent: "Change" }), changesEditor(a.set),
-        el("div", { className: "sub", textContent: "Then" }), then,
+        el("div", { className: "sub", textContent: "Then" }), thenField,
         el("div", { className: "sub", textContent: "Say" }), ...textEditor(a),
         el("div", { className: "sub", textContent: "Sound and cursor" }),
         fileField("Sound", "sound", a.sound, (v) => setOptional(a, "sound", a.go || a.win ? v : v || undefined),
@@ -961,9 +1026,64 @@
         a.go && nodeById(a.go) && a.sound === undefined && footstepField(n, nodeById(a.go))));
     });
     out.push(el("div", { className: "buttons" },
-      button("Add outcome", () => commit(() => zone.actions.push({ when: [], set: [], go: null }))),
+      button("Add outcome", () => commit(() => zone.actions.push({ when: [], set: [], go: back ? (back.parent ? back.parent.id : null) : null }))),
       button("Try clicking it", () => perform(z), { disabled: !z.now, title: "Do what the player would get now, using the test state" })));
     return out;
+  }
+  // What the player sees of a closeup, as the tangents of half its width and height, for the editor's view
+  function frameNow() {
+    const ty = Math.tan(cam.fov / 2), tx = (ty * overlay.clientWidth) / overlay.clientHeight, r = (v) => Math.round(v * 1e4) / 1e4;
+    return { yaw: cam.yaw, pitch: cam.pitch, tx: r(tx), ty: r(ty) };
+  }
+  function makeCloseup(n, on) {
+    if (!on) {
+      const plain = n.closeup.back.actions.length === 1 && !n.closeup.back.actions[0].when.length && !n.closeup.back.actions[0].set.length
+        && n.closeup.back.actions[0].sound === undefined && !n.closeup.back.actions[0].text && n.closeup.back.actions[0].cursor === undefined;
+      if (!plain && !confirm("Turning this back into an ordinary node removes the outcomes of its Back button. Continue?")) return refresh();
+      if (selectedZone === BACK) selectedZone = null;
+      return commit(() => { delete n.closeup; });
+    }
+    if (project.start && project.start.node === n.id) { toast("The game starts here, so it cannot be a closeup."); return refresh(); }
+    const here = PNC.position(n);
+    const options = project.nodes.filter((k) => k !== n && !within(k, n)).sort((a, b) => Math.hypot(...PNC.sub(PNC.position(a), here)) - Math.hypot(...PNC.sub(PNC.position(b), here)));
+    if (!options.length) { toast("A closeup needs another node to back out to."); return refresh(); }
+    const parent = options[0];
+    commit(() => {
+      n.closeup = { parent: parent.id, view: view === "node" ? frameNow() : { yaw: 0, pitch: 0, tx: 0.6, ty: 0.35 }, margin: 0.15, scale: 2,
+        back: { id: BACK, actions: [{ when: [], set: [], go: parent.id }] } };
+      n.zones = n.zones.filter((z) => !(z.shape.toward === parent.id && z.actions.every((a) => !a.go || a.go === parent.id))); // Back does that
+    });
+  }
+  function setParent(n, id) {
+    commit(() => { n.closeup.parent = id; for (const a of n.closeup.back.actions) a.go = id; });
+  }
+  // The angle from the middle to the far edge of the margin, for telling whether the player's view fits
+  const frameReach = (c) => Math.max(Math.atan(c.view.tx * (1 + 2 * c.margin)), Math.atan(c.view.ty * (1 + 2 * c.margin))) / DEG;
+  function closeupFields(n) {
+    const c = n.closeup, out = [];
+    const options = project.nodes.filter((k) => k !== n && !within(k, n));
+    const s = el("select", { onchange: () => setParent(n, s.value) }, ...options.map((k) => el("option", { value: k.id, textContent: k.name })));
+    if (!options.some((k) => k.id === c.parent)) s.prepend(el("option", { value: c.parent || "", textContent: "None" }));
+    s.value = c.parent || "";
+    out.push(field("Backs out to", s),
+      numberField("Margin (%)", 100 * c.margin, (v) => { c.margin = v / 100; }, { min: 5, max: 40, scrub: 0.5 }),
+      numberField("Resolution", c.scale, (v) => { c.scale = v; }, { min: 0.25, max: 8, scrub: 0.05 }),
+      el("p", { textContent: "Resolution is how many times more pixels per degree than an ordinary node has." }),
+      el("div", { className: "buttons" },
+        view === "node" ? button("Set view", () => commit(() => { c.view = frameNow(); }), { title: "Use what the window shows now as the frame the player sees" })
+          : el("p", { textContent: "Look from the node to set its view." }),
+        parentOf(n) && button("Move to the parent", () => commit(() => { Object.assign(n, { x: parentOf(n).x, y: parentOf(n).y, floor: parentOf(n).floor, eye: parentOf(n).eye }); }), { title: "Stand where the parent stands" })));
+    if (frameReach(c) > 80) out.push(el("p", { className: "bad", textContent: "The frame and margin are very wide. A closeup should show a small part of the scene." }));
+    return out;
+  }
+  function backPanel(n) {
+    const back = n.closeup.back, parent = parentOf(n);
+    return [
+      button("Back to " + n.name, () => selectZone(null)),
+      el("h2", { textContent: "Back button", style: "margin-top: 14px" }),
+      el("p", { textContent: "The player backs out of the closeup with this button, or by pushing the view past the margin. The first outcome whose conditions hold happens." }),
+      ...outcomesEditor(n, back, { now: PNC.outcome(back, testValues()) }, { parent }),
+    ];
   }
   function zonePanel(n, zone) {
     const z = zonesOf(n).find((k) => k.id === zone.id), shape = zone.shape, drawn = n.zones.filter((k) => k.shape.polygon), place = drawn.indexOf(zone);
@@ -1235,9 +1355,11 @@
       numberField("Y", n.y, (v) => { n.y = v; }, { scrub: 0.02 }),
       numberField("Floor height", n.floor, (v) => { n.floor = v; }, { scrub: 0.02 }),
       numberField("Eye height", n.eye, (v) => { n.eye = v; }, { min: 0.01, scrub: 0.01 }),
+      el("label", { className: "check" }, el("input", { type: "checkbox", checked: !!n.closeup, onchange: (e) => makeCloseup(n, e.target.checked) }), "Make closeup"),
+      ...(n.closeup ? closeupFields(n) : []),
       el("div", { className: "buttons" },
         view === "map" && button("Look from here", () => setView("node")),
-        !isStart && button("Start the game here", () => commit(() => { project.start = { node: n.id, yaw: view === "node" ? cam.yaw : 0, pitch: view === "node" ? cam.pitch : 0 }; })),
+        !isStart && !n.closeup && button("Start the game here", () => commit(() => { project.start = { node: n.id, yaw: view === "node" ? cam.yaw : 0, pitch: view === "node" ? cam.pitch : 0 }; })),
         isStart && view === "node" && button("Start facing this way", () => { commit(() => { project.start = { node: n.id, yaw: cam.yaw, pitch: cam.pitch }; }); toast("The game will start facing this way."); })),
       isStart && el("p", { textContent: "The game starts here." }),
       el("h3", { textContent: "Focal blur" }),
@@ -1248,9 +1370,11 @@
         button(zoneTool === "focus" ? "Cancel" : "Pick focus object", () => setZoneTool(zoneTool === "focus" ? "select" : "focus"), { title: "Click an object in the view to focus on it" }),
         button(focusPreview ? "Hide distance" : "Preview distance", () => { focusPreview = !focusPreview; refresh(); }, { ariaPressed: String(focusPreview), title: "Show a red wireframe sphere at the focal distance: what it touches is in focus" })));
       out.push(el("h3", { textContent: "Click zones" }));
+      if (n.closeup) out.push(el("div", { className: "row" }, button("< Back", () => selectZone(BACK), { className: "name", title: "Edit what the Back button does" }),
+        !PNC.outcome(n.closeup.back, testValues()) && el("span", { className: "tag", textContent: "off now" })));
       for (const z of zonesOf(n)) out.push(el("div", { className: "row" },
         button(z.name, () => selectZone(z.id, true), { className: "name", title: "Show and edit this zone" }), ...zoneTags(n, z)));
-      if (!n.zones.length) out.push(el("p", { textContent: "None yet. Choose Draw zone or Trace object above." }));
+      if (!n.zones.length && !n.closeup) out.push(el("p", { textContent: "None yet. Choose Draw zone or Trace object above." }));
       out.push(...testStateSection());
     } else {
       out.push(el("h3", { textContent: "Connections" }));
@@ -1374,7 +1498,7 @@
   function footstepField(a, b) {
     const own = PNC.connection(project, a.id, b.id);
     return fileField("Footstep", "sound", own ? own.sound : undefined, (v) => setFootstep(a, b, v),
-      { none: "Silent", inherit: `Game's (${assetLabel(project.footstep || "") || "none"})` });
+      { none: "Silent", inherit: a.closeup || b.closeup ? "Silent (into or out of a closeup)" : `Game's (${assetLabel(project.footstep || "") || "none"})` });
   }
   function hudCheck(v, text) {
     return el("label", { className: "check" }, el("input", { type: "checkbox", checked: !!v.hud,
@@ -1451,13 +1575,13 @@
       if (s.value === "new") return addArea(n);
       commit(() => setOptional(n, "music", s.value || undefined));
     } },
-    el("option", { value: "", textContent: "The game's music" }),
+    el("option", { value: "", textContent: n.closeup ? "Carry on from the parent" : "The game's music" }),
     el("option", { value: "none", textContent: "No music" }),
     ...(project.areas || []).map((k) => el("option", { value: k.id, textContent: k.name })),
     el("option", { value: "new", textContent: "New area" }));
     const area = areaById(n.music);
     s.value = n.music === "none" ? "none" : area ? area.id : "";
-    const now = PNC.musicFor(project, n, testValues());
+    const now = PNC.musicFor(project, { music: musicOf(n) }, testValues());
     return [el("h3", { textContent: "Music" }), field("Plays here", s),
       now && el("p", { textContent: `In the test state: ${assetLabel(now)}` }),
       area && el("div", { className: "buttons" }, button("Edit " + area.name, () => openMedia({ area: area.id })))];
@@ -1741,7 +1865,8 @@
     fieldCount = 0;
     const which = varById(selectedVar) ? varPanel(varById(selectedVar)) : ruleById(selectedRule) ? rulePanel(ruleById(selectedRule))
       : mediaAt ? (iconById(mediaAt.icon) ? iconPanel(iconById(mediaAt.icon)) : areaById(mediaAt.area) ? areaPanel(areaById(mediaAt.area)) : mediaPanel())
-      : logicOpen ? logicPanel() : view === "node" && zoneById(selectedZone) ? zonePanel(current(), zoneById(selectedZone))
+      : logicOpen ? logicPanel() : view === "node" && selectedZone === BACK && current() && current().closeup ? backPanel(current())
+      : view === "node" && zoneById(selectedZone) ? zonePanel(current(), zoneById(selectedZone))
       : current() ? nodePanel(current()) : projectPanel();
     $("panel").replaceChildren(...which.filter(Boolean));
     $("panel").scrollTop = top;
@@ -1952,6 +2077,7 @@
       nodeMouse = [x, y];
       if (zoneTool === "draw") { if (sketch.length) redraw(); return; }
       if (zoneTool === "trace" || zoneTool === "pick" || zoneTool === "focus") return showTrace(x, y, zoneTool === "trace" && e.shiftKey);
+      if (backAt(x, y)) { overlay.style.cursor = "pointer"; return; }
       const z = zoneUnder(x, y);
       overlay.style.cursor = handleUnder(x, y) ? "crosshair" : z && z.id === selectedZone ? "move" : z ? "pointer" : "grab";
     },
@@ -1960,6 +2086,7 @@
       if (zoneTool === "trace") return traceClick(x, y, e.shiftKey);
       if (zoneTool === "pick") return pickClick(x, y);
       if (zoneTool === "focus") return focusClick(x, y);
+      if (backAt(x, y)) return selectZone(BACK);
       const z = zoneUnder(x, y);
       selectZone(z ? z.id : null);
     },
