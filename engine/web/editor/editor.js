@@ -1626,7 +1626,11 @@
     for (const n of project.nodes) out.push(el("div", { className: "row" },
       button(n.name, () => { selected = n.id; refresh(); }, { className: "name" }), renderTag(n)));
     if (!project.nodes.length) out.push(el("p", { textContent: "Choose Add node, then click the map." }));
-    out.push(el("h3", { textContent: "Rendering" }));
+    out.push(el("h3", { textContent: "Rendering" }),
+      el("label", { className: "above", htmlFor: "camera-proxy", textContent: "Camera stand-in object" }),
+      el("input", { id: "camera-proxy", value: project.cameraProxy || "", placeholder: "None", title: "The name of an object in the Blender scene, such as an empty",
+        onchange: (e) => commit(() => setOptional(project, "cameraProxy", e.target.value.trim() || undefined)) }),
+      el("p", { textContent: "While rendering, this object is moved to wherever the camera is, so that a Track To constraint or a driver can follow the camera. The preview here does not show that." }));
     for (const q of ["draft", "final"]) {
       const s = project.quality[q], todo = project.nodes.reduce((v, n) => v + missing(n, q), 0);
       const times = project.nodes.flatMap((n) => viewsOf(n).map((v) => v[q])).filter(Boolean).map((r) => r.seconds);

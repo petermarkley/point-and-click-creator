@@ -42,6 +42,10 @@ If Blender is not in `/Applications`, set the `BLENDER` environment variable to 
 4. Double-click a node to look around from it.
 5. Add or reshape click zones in the node view (see below).
 6. Give the game a way to win: draw a zone on the goal, then set **Then** to **Win the game** under **When clicked**.
+   - **Camera stand-in object** (project panel, under Rendering): an object in your scene, such as an empty, that is
+     moved to the camera's position for each render. A Track To constraint on another object can then point at
+     the camera, which cannot be a target itself because it only exists while rendering. Drivers that read the
+     object's position follow too. The editor's preview does not show this.
 7. **Render all drafts** while working, and **Render all finals** when the layout is settled.
    They render every node that has no up-to-date image. Moving a node makes its own renders
    out of date; editing the `.blend` makes all of them out of date.

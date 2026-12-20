@@ -420,6 +420,8 @@ class Game:
                   q["width"], q["samples"], sorted(view["hidden"])]
         if view["collections"]:
             recipe.append(sorted(view["collections"]))
+        if project.get("cameraProxy"):  # only when set, so that older renders stay valid
+            recipe.append(["proxy", project["cameraProxy"]])
         return hashlib.sha1(json.dumps(recipe).encode()).hexdigest()[:16]
 
     def render_status(self, project):
@@ -567,7 +569,8 @@ class Game:
         with self.lock:
             if self.job["state"] != "running":  # start_job reports it if one is
                 write_atomic(path, json.dumps({"out": self.renders, "width": int(q["width"]) // 2 * 2,
-                                               "samples": int(q["samples"]), "items": items}).encode())
+                                               "samples": int(q["samples"]), "items": items,
+                                               "cameraProxy": str(project.get("cameraProxy") or "")}).encode())
             return self.start_job("render", project, "render_job.py", path)
 
     # ---- packaging ----

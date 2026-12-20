@@ -2,6 +2,7 @@
 
 Run by Blender:  blender -b scene.blend -P render_job.py -- job.json
 job.json: {"out": dir, "width": px, "samples": n,
+           "cameraProxy": name of an object to put where the camera is for each render, or "",
            "items": [{"key": str, "label": str, "position": [x, y, z],
                       "hidden": [object names], "hiddenCollections": [collection names]}]}
 Hiding a collection hides every object in it, including those in collections inside it.
@@ -17,6 +18,7 @@ import sys
 import time
 
 import bpy
+import mathutils
 
 
 def progress(**kw):
@@ -59,11 +61,26 @@ def setup(scene, job):
     return ob
 
 
+def follow(proxy, location):
+    """Put the proxy object where the camera is, so constraints and drivers that use it see the camera."""
+    bpy.context.view_layer.update()
+    here = mathutils.Vector(location)
+    if proxy.parent:
+        here = (proxy.parent.matrix_world @ proxy.matrix_parent_inverse).inverted() @ here
+    proxy.location = here
+    bpy.context.view_layer.update()
+
+
 def main(path):
     with open(path) as f:
         job = json.load(f)
     scene = bpy.context.scene
     cam = setup(scene, job)
+    proxy = None
+    if job.get("cameraProxy"):
+        proxy = bpy.data.objects.get(job["cameraProxy"])
+        if proxy is None:
+            raise RuntimeError('The scene has no object called "%s" to follow the camera. Check the project settings.' % job["cameraProxy"])
     originally_hidden = {o.name: o.hide_render for o in scene.objects}
     total = len(job["items"])
     for n, item in enumerate(job["items"]):
@@ -80,6 +97,8 @@ def main(path):
         began = time.time()
         progress(text="Rendering %s (%d of %d)" % (item["label"], n + 1, total), done=n, total=total, finished=n)
         cam.location = item["position"]
+        if proxy:
+            follow(proxy, item["position"])
         scene.render.filepath = os.path.join(tmp, "pano.jpg")
         bpy.ops.render.render(write_still=True)
         if not os.path.exists(scene.render.filepath):
