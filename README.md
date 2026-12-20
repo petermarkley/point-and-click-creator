@@ -88,6 +88,9 @@ Open **Logic** in the top bar.
 - **Test state** (in the node view) sets the variables used to show the node and its zones.
   Double-click a zone to click it as the player would.
 - **Ending:** the title shown when the player wins, above their time and score.
+- **Hero images:** the start page (in the project panel) and the ending (in Logic) can each have a picture and a line of
+  text under the title. The picture is shrunk to fit the window width, at most 840 pixels. Pick it from your game's files like any
+  other image. Credits for it are optional: if it comes from your own scene, use an additional credit under Media.
 - **Checks** (at the bottom of Logic) play through every situation the player can reach: each node with
   each combination of variable values. They report a game nobody can win, places where the player can
   get stuck, nodes nobody can reach, zones nobody can click and outcomes that never happen. **Show**

@@ -1,6 +1,6 @@
 {
  "format": 3,
- "rev": 471,
+ "rev": 475,
  "title": "Pikachu Village",
  "blend": "env_scene_src/pikachu_village.blend",
  "defaultEye": 1.6,
@@ -3209,5 +3209,13 @@
     }
    ]
   }
- ]
+ ],
+ "startScreen": {
+  "image": "img-overview.png",
+  "text": "Find the special cup!"
+ },
+ "endScreen": {
+  "image": "img-victory.png",
+  "text": "Good job!"
+ }
 }

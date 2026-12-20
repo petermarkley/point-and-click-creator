@@ -11,6 +11,26 @@
   let live = false, speech = null, icons = new Map(), cursors = new Map(), cursorNow = "";
   // Not before 2026, whatever the player's clock says
   document.querySelector("#software .year").textContent = Math.max(2026, new Date().getFullYear());
+  // Hero pictures for the start and end pages, as object URLs
+  let heroes = {};
+  async function loadHeroes() {
+    for (const url of Object.values(heroes)) URL.revokeObjectURL(url);
+    heroes = {};
+    for (const key of ["startScreen", "endScreen"]) {
+      const file = (game[key] || {}).image;
+      if (!file) continue;
+      const ext = file.split(".").pop().toLowerCase();
+      try { heroes[key] = URL.createObjectURL(await pack.blob("assets/" + file, "image/" + (ext === "jpg" ? "jpeg" : ext))); }
+      catch (e) { console.warn(`Could not show ${file}:`, e); }
+    }
+  }
+  function showHero(key) {
+    const s = (key && game[key]) || {}, img = $("hero"), line = $("tagline");
+    if (key && heroes[key]) img.src = heroes[key]; else img.removeAttribute("src");
+    img.hidden = !(key && heroes[key]);
+    line.textContent = s.text || "";
+    line.hidden = !s.text;
+  }
   const sound = new PNC.Sound(async (file) => (await pack.blob("assets/" + file)).arrayBuffer());
 
   function draw() {
@@ -184,6 +204,7 @@
     line("Time", clock(time));
     for (const v of game.variables) if (v.score) line(v.name, PNC.showValue(v, state[v.id]));
     $("title").textContent = game.ending || "The end";
+    showHero("endScreen");
     $("message").textContent = "";
     $("begin").hidden = $("resume").hidden = true;
     score.hidden = false;
@@ -191,7 +212,8 @@
     $("cover").hidden = false;
     $("cover").scrollTop = 0;
     hover();
-    $("again").focus();
+    $("again").focus({ preventScroll: true }); // focusing would scroll the button into view
+    $("cover").scrollTop = 0;
   }
   // Start over, or carry on from saved progress
   async function begin(progress) {
@@ -242,9 +264,11 @@
     $("hud").hidden = $("mute").hidden = $("credits").hidden = true;
   }
   function fail(e) {
+    busy(false);
     quiet();
     $("cover").hidden = false;
     $("title").textContent = "This game could not be opened";
+    showHero(null);
     $("message").textContent = e.message;
     $("begin").hidden = $("resume").hidden = $("again").hidden = $("score").hidden = true;
     playing = false;
@@ -291,8 +315,16 @@
     PNC.setCursor(canvas, null);
   }
 
+  // The loading indicator: a bar when the share done is known (0 to 1), else a spinner
+  function busy(on, share) {
+    const box = $("loading"), bar = $("loading-bar");
+    box.hidden = !on;
+    box.classList.toggle("known", on && share !== undefined);
+    bar.style.width = share === undefined ? "" : Math.round(share * 100) + "%";
+  }
   async function open(blob) {
     try {
+      busy(true, undefined);
       pack = await PNC.openPackage(blob);
       game = upgrade(JSON.parse(await (await pack.blob("game.json")).text()));
       if (game.format !== 3) throw new Error("This game needs a different version of the player.");
@@ -302,9 +334,11 @@
       quiet();
       $("cover").hidden = false; // a game can be dropped onto one being played
       await loadPictures();
+      await loadHeroes();
       $("mute").hidden = !(game.assets || []).some((file) => PNC.AUDIO_FILE.test(file));
       const progress = saved();
       document.title = $("title").textContent = game.title;
+      showHero("startScreen");
       showCredits();
       $("cover").scrollTop = 0;
       $("message").textContent = progress ? `You have a game in progress (${clock(progress.elapsed)} so far).` : "Drag to look around. Click to move.";
@@ -313,12 +347,12 @@
       $("begin").textContent = progress ? "Start over" : "Begin";
       $("resume").hidden = !progress;
       $("resume").onclick = () => { sound.wake(); begin(progress).catch(fail); };
-      (progress ? $("resume") : $("begin")).focus();
+      (progress ? $("resume") : $("begin")).focus({ preventScroll: true });
       cam.fov = 70 * PNC.DEG;
       state = progress ? progress.state : PNC.initialState(game.variables);
       if (progress) await enter(progress.node, progress.yaw, progress.pitch);
       else await enter(game.start.node, game.start.yaw, game.start.pitch);
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e); } finally { busy(false); }
   }
 
   function showMuted(on) {
@@ -381,9 +415,24 @@
     $("title").textContent = "Loading";
     $("message").textContent = "";
     $("open").hidden = true;
-    fetch(url, { cache: "no-cache" }).then((r) => { // no-cache: check for a newer build
+    busy(true, 0);
+    fetch(url, { cache: "no-cache" }).then(async (r) => { // no-cache: check for a newer build
       if (!r.ok) throw new Error("The game file was not found.");
-      return r.arrayBuffer(); // not r.blob(): Chrome can fail that above 10 MB when the disk is nearly full
+      // Read in pieces to show progress. Not r.blob(): Chrome can fail that above 10 MB when the disk is nearly full.
+      // A compressing server hides the real size, so the bar is only trusted when the total is known and not exceeded.
+      const total = Number(r.headers.get("Content-Length")) || 0, chunks = [];
+      let got = 0;
+      if (!r.body) return r.arrayBuffer();
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        busy(true, total && got <= total ? got / total : undefined);
+      }
+      busy(true, undefined); // downloaded: now unpacking and preparing
+      return new Blob(chunks).arrayBuffer();
     }).then((data) => open(new Blob([data])), () => fail(new Error("The game file could not be downloaded. You can choose a copy from your computer instead.")));
   }
 })();

@@ -512,6 +512,10 @@
       hud: (project.hud || []).filter((k) => k.image), hudSize: project.hudSize || PNC.HUD_SIZE,
       cursors: project.cursors || {}, hotspots: project.hotspots || {},
     };
+    for (const key of ["startScreen", "endScreen"]) {
+      const s = project[key] || {}, kept = { ...(s.image ? { image: s.image } : {}), ...(s.text ? { text: s.text } : {}) };
+      if (s.image || s.text) out[key] = kept;
+    }
     out.assets = PNC.assetsUsed(out, project.nodes.map((n) => ({ zones: n.zones.filter((z) => z.actions.some(does)) })));
     return out;
   }
@@ -1043,9 +1047,24 @@
     out.push(el("div", { className: "buttons" }, button("Add rule", addRule)));
     out.push(el("h3", { textContent: "Ending" }),
       textField("Title", project.ending, (v) => { project.ending = v; }),
-      el("p", { textContent: "When the player wins they see this, their time, and the variables marked for the score page." }));
+      ...screenFields("endScreen"),
+      el("p", { textContent: "When the player wins they see the title, the hero image and line of text if any, their time, and the variables marked for the score page." }));
     out.push(...checksSection());
     return out;
+  }
+  // A hero image and a line of text for the start or the end page
+  function screenFields(key) {
+    const s = project[key] || {};
+    const set = (name, value) => {
+      const next = { ...(project[key] || {}) };
+      if (value) next[name] = value; else delete next[name];
+      if (Object.keys(next).length) project[key] = next; else delete project[key];
+    };
+    return [
+      fileField("Hero image", "image", s.image || "", (v) => set("image", v), { none: "None" }),
+      el("label", { className: "above", textContent: "Line of text" }),
+      el("input", { value: s.text || "", title: "Shown under the hero image", onchange: (e) => commit(() => set("text", e.target.value.trim())) }),
+    ];
   }
   function varPanel(v) {
     const used = usesOf((t) => t.v === v.id);
@@ -1584,6 +1603,8 @@
     const out = [
       el("h2", { textContent: "Project" }),
       textField("Title", project.title, (v) => { project.title = v; }),
+      el("h3", { textContent: "Start page" }),
+      ...screenFields("startScreen"),
       el("label", { className: "above", htmlFor: "credits-statement", textContent: "Credits statement" }),
       el("input", { id: "credits-statement", value: project.creditsStatement || "",
         placeholder: `Copyright © ${new Date().getFullYear()} Your Name`, title: "The first line of the credits on the start and score pages",

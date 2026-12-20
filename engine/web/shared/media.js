@@ -60,7 +60,7 @@
   PNC.assetsUsed = function (game, nodes) {
     const tracks = [...(game.music || []), ...(game.areas || []).flatMap((k) => k.tracks)];
     const files = [game.footstep, game.winSound, ...(game.footsteps || []).map((k) => k.sound), ...tracks.map((t) => t.file),
-      ...(game.hud || []).map((k) => k.image), ...PNC.cursorFiles(game, nodes),
+      ...(game.hud || []).map((k) => k.image), (game.startScreen || {}).image, (game.endScreen || {}).image, ...PNC.cursorFiles(game, nodes),
       ...nodes.flatMap((n) => n.zones.flatMap((z) => z.actions.map((a) => a.sound)))];
     return [...new Set(files.filter(Boolean))].sort();
   };
