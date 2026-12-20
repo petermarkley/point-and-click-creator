@@ -353,11 +353,11 @@
   const seenCache = new Map();
   function sees(node, rule) {
     const all = new Set(project.rules.flatMap((r) => r.objects)), allC = new Set(project.rules.flatMap((r) => r.collections));
-    const key = JSON.stringify([sceneName, PNC.position(node), rule.objects, rule.collections, [...all].sort(), [...allC].sort()]);
+    const crop = node.closeup ? PNC.cropOf(node.closeup) : null, key = JSON.stringify([sceneName, PNC.position(node), crop, rule.objects, rule.collections, [...all].sort(), [...allC].sort()]);
     if (!seenCache.has(key)) {
       if (seenCache.size > 20000) seenCache.clear();
       const parts = scene.parts(rule.objects, rule.collections);
-      seenCache.set(key, parts.length > 0 && scene.sees(PNC.position(node), parts, (o) => all.has(o.name) || o.in.some((c) => allC.has(c))));
+      seenCache.set(key, parts.length > 0 && scene.sees(PNC.position(node), parts, (o) => all.has(o.name) || o.in.some((c) => allC.has(c)), crop));
     }
     return seenCache.get(key);
   }
@@ -765,12 +765,12 @@
     shownKey = null;
     redraw();
     if (!wantedKey) return;
-    const key = wantedKey;
+    const key = wantedKey, crop = n.closeup ? PNC.cropOf(n.closeup) : null;
     try {
       const res = await fetch(`/renders/${key}/pano.jpg`);
       if (!res.ok) throw new Error("A rendered image is missing.");
       const image = await pano.decode(await blobOf(res));
-      if (key === wantedKey && key !== shownKey) { pano.show(image); shownKey = key; redraw(); }
+      if (key === wantedKey && key !== shownKey) { pano.show(image, crop); shownKey = key; redraw(); }
       image.close();
     } catch (e) { toast(e.message); }
   }

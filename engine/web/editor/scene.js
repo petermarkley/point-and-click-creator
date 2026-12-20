@@ -215,17 +215,26 @@
 
     // Can any of these parts be seen from eye? Objects for which skip(object) is true do not block
     // the view, nor do see-through materials. Checks a sample of points spread over the parts.
-    sees(eye, parts, skip) {
+    // crop: {yaw, pitch, a, b}: only what lies inside this part of the panorama counts (see PNC.cropOf)
+    sees(eye, parts, skip, crop) {
       const I = this.index, V = this.xyz, tris = [];
       for (const o of parts) tris.push([o.start, o.count / 3]);
-      const total = tris.reduce((v, t) => v + t[1], 0), n = Math.min(total, 160);
+      const total = tris.reduce((v, t) => v + t[1], 0), n = Math.min(total, crop ? 4000 : 160); // most samples miss a small crop
+      const b = crop && PNC.basis(crop.yaw, crop.pitch);
       for (let s = 0; s < n; s++) {
         // spread evenly over all triangles, then take that triangle's centre
         let k = Math.floor(((s + 0.5) * total) / n), i = 0;
         while (k >= tris[i][1]) { k -= tris[i][1]; i++; }
-        const at = tris[i][0] + 3 * k, p = [0, 1, 2].map((c) => (V[I[at] * 3 + c] + V[I[at + 1] * 3 + c] + V[I[at + 2] * 3 + c]) / 3);
-        const d = PNC.sub(p, eye), l = Math.hypot(...d);
-        if (l < 1e-6 || !this.raycast(eye, PNC.norm(d), l * 0.999, { skip, clear: true })) return true;
+        const at = tris[i][0] + 3 * k, corner = (j) => [0, 1, 2].map((c) => V[I[at + j] * 3 + c]);
+        const centre = [0, 1, 2].map((c) => (V[I[at] * 3 + c] + V[I[at + 1] * 3 + c] + V[I[at + 2] * 3 + c]) / 3);
+        // a crop may take in only the edge of a big triangle, so try its corners too
+        for (const p of crop ? [centre, corner(0), corner(1), corner(2)] : [centre]) {
+          const d = PNC.sub(p, eye), l = Math.hypot(...d);
+          if (crop && l > 1e-6) {
+            if (PNC.dot(d, b.f) <= 0 || Math.abs(Math.atan2(PNC.dot(d, b.r), PNC.dot(d, b.f))) > crop.a || Math.abs(Math.asin(PNC.clamp(PNC.dot(d, b.u) / l, -1, 1))) > crop.b) continue;
+          }
+          if (l < 1e-6 || !this.raycast(eye, PNC.norm(d), l * 0.999, { skip, clear: true })) return true;
+        }
       }
       return false;
     }

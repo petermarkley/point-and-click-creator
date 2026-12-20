@@ -7,6 +7,7 @@ import argparse
 import atexit
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import re
@@ -420,6 +421,9 @@ class Game:
                   q["width"], q["samples"], sorted(view["hidden"])]
         if view["collections"]:
             recipe.append(sorted(view["collections"]))
+        crop = crop_of(node, int(q["width"]) // 2 * 2)
+        if crop:
+            recipe.append(["crop"] + [round(crop[k], 5) if isinstance(crop[k], float) else crop[k] for k in ("yaw", "pitch", "a", "b", "width", "height")])
         focus = focus_of(project, node)
         if focus:  # only when on, so that older renders stay valid
             recipe.append(["focus", round(focus["distance"], 4), round(focus["fstop"], 3)])
@@ -554,6 +558,7 @@ class Game:
         if quality not in QUALITIES:
             raise UserError("Unknown render quality.")
         project = self.load()
+        q = project["quality"][quality]
         ready, items, seen = self.render_status(project), [], set()
         for node in project["nodes"]:
             if ids is not None and node["id"] not in ids:
@@ -565,10 +570,9 @@ class Game:
                     items.append({"key": key, "label": node["name"] + (", " + view["label"] if view["label"] else ""),
                                   "position": position(node), "hidden": view["hidden"],
                                   "hiddenCollections": view["collections"],
-                                  "focus": focus_of(project, node)})
+                                  "focus": focus_of(project, node), "crop": crop_of(node, int(q["width"]) // 2 * 2)})
         if not items:
             raise UserError("Those renders are already up to date.")
-        q = project["quality"][quality]
         path = os.path.join(self.cache, "job.json")
         with self.lock:
             if self.job["state"] != "running":  # start_job reports it if one is
@@ -619,6 +623,28 @@ def focus_of(project, node):
         return {"distance": max(0.001, float(own["distance"])), "fstop": max(0.01, float(own["fstop"]))}
     except (TypeError, ValueError):
         raise UserError("The focal blur settings are not numbers.")
+
+
+def crop_of(node, width):
+    """The part of the panorama a closeup node renders, or None for an ordinary node. width is the width of a
+    whole panorama at this quality. The crop is centred on the frame's middle and tilted to face it, so that it
+    is [-a, a] across and [-b, b] up and down: a and b are the half-angles round the middle that reach the
+    frame plus its margin. Keep in step with PNC.cropOf."""
+    c = node.get("closeup")
+    if not c:
+        return None
+    try:
+        v, k = c["view"], 1 + 2 * float(c["margin"])
+        yaw, pitch, a, b = float(v["yaw"]), float(v["pitch"]), math.atan(float(v["tx"]) * k), math.atan(float(v["ty"]) * k)
+        ppd = width / 360 * float(c["scale"])
+    except (KeyError, TypeError, ValueError):
+        raise UserError("The closeup %s has no usable view. Set its view first." % node.get("name", ""))
+    if not (0 < a < math.radians(85) and 0 < b < math.radians(85)) or ppd <= 0:
+        raise UserError("The closeup %s shows too wide a part of the scene. Zoom in and set its view again." % node.get("name", ""))
+    w, h = max(2, round(2 * math.degrees(a) * ppd)), max(2, round(2 * math.degrees(b) * ppd))
+    if max(w, h) > 16384:
+        raise UserError("The closeup %s would be %d pixels across. Lower its resolution." % (node.get("name", ""), max(w, h)))
+    return {"yaw": yaw, "pitch": pitch, "a": a, "b": b, "width": w // 2 * 2, "height": h // 2 * 2}
 
 
 def position(node):

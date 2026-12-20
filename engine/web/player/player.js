@@ -75,7 +75,7 @@
     hover();
     canvas.className = "busy";
     try {
-      pano.show(await load(imageOf(node)));
+      pano.show(await load(imageOf(node)), node.closeup ? PNC.cropOf(node.closeup) : null);
       here = id;
       PNC.fillHud($("icons"), $("values"), game, state, (file) => icons.get(file));
       $("hud").hidden = false;

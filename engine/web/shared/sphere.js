@@ -139,6 +139,14 @@
     return Math.hypot(dx, dy) > 0.1 * Math.abs(dz) && Math.hypot(dx, dy) > 1e-6 ? Math.atan2(dx, dy) : yaw;
   };
 
+  // The part of the panorama a closeup renders: {yaw, pitch, a, b}. Round the direction the frame faces, the crop
+  // runs from -a to a across and -b to b up and down, enough for the frame and its margin (margin is the
+  // share of the frame's size added on each side). Keep in step with crop_of in server.py.
+  PNC.cropOf = function (closeup) {
+    const v = closeup.view, k = 1 + 2 * closeup.margin;
+    return { yaw: v.yaw, pitch: v.pitch, a: Math.atan(v.tx * k), b: Math.atan(v.ty * k) };
+  };
+
   // The middle of a zone, as a direction
   PNC.zoneCenter = (polygon) => norm(polygon.reduce((v, p) => [v[0] + p[0], v[1] + p[1], v[2] + p[2]], [0, 0, 0]));
 
