@@ -74,6 +74,7 @@
       this.buffers.forEach((b) => this.gl.deleteBuffer(b));
       this.gl.deleteVertexArray(this.vao);
       this.gl.deleteProgram(this.prog);
+      if (this.lines) { this.gl.deleteProgram(this.lines.prog); this.gl.deleteBuffer(this.lines.buffer); this.gl.deleteVertexArray(this.lines.vao); }
     }
 
     // hide(object): true to leave it out
@@ -102,14 +103,66 @@
       this.draw(new Float32Array([sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, 0, 0, -sz * ((lo + hi) / 2), 1]), [map.x, map.y, 0], [0, 0, 1], cut);
     }
 
-    drawFrom(eye, cam, aspect, hide) {
+    viewMatrix(cam, aspect) {
       const { f, r, u } = PNC.basis(cam.yaw, cam.pitch), t = 1 / Math.tan(cam.fov / 2), x = t / aspect;
       const near = 0.03, far = Math.max(100, 2 * Math.hypot(...[0, 1, 2].map((k) => this.max[k] - this.min[k])));
       const a = (far + near) / (far - near), b = (-2 * far * near) / (far - near);
       const m = [];
       for (let i = 0; i < 3; i++) m.push(r[i] * x, u[i] * t, f[i] * a, f[i]);
       m.push(0, 0, b, 0);
-      this.draw(new Float32Array(m), eye, [0, 0, 0], Infinity, hide);
+      return new Float32Array(m);
+    }
+
+    drawFrom(eye, cam, aspect, hide) {
+      this.draw(this.viewMatrix(cam, aspect), eye, [0, 0, 0], Infinity, hide);
+    }
+
+    // A faint red wireframe sphere of this radius around the eye, hidden where the scene is nearer than that,
+    // so that it shows where objects are at exactly this distance. depthFirst: the scene's depth has not been
+    // drawn yet, because a rendered image was shown instead.
+    drawFocusSphere(eye, cam, aspect, hide, radius, depthFirst) {
+      const gl = this.gl, STEP = 7.5, SEG = 3;
+      if (!this.lines) {
+        this.lines = { prog: PNC.program(gl,
+          "in vec3 p; uniform mat4 vp; void main() { gl_Position = vp * vec4(p, 1.); }",
+          "out vec4 c; void main() { c = vec4(1., .1, .1, .5); }"), vao: gl.createVertexArray(), buffer: gl.createBuffer(), radius: 0, count: 0 };
+        this.lines.vp = gl.getUniformLocation(this.lines.prog, "vp");
+        gl.bindVertexArray(this.lines.vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.lines.buffer);
+        const at = gl.getAttribLocation(this.lines.prog, "p");
+        gl.enableVertexAttribArray(at);
+        gl.vertexAttribPointer(at, 3, gl.FLOAT, false, 0, 0);
+        gl.bindVertexArray(null);
+      }
+      const L = this.lines, vp = this.viewMatrix(cam, aspect);
+      if (L.radius !== radius) {
+        const v = [], rad = Math.PI / 180, at = (lat, lon) => [radius * Math.cos(lat * rad) * Math.sin(lon * rad), radius * Math.cos(lat * rad) * Math.cos(lon * rad), radius * Math.sin(lat * rad)];
+        for (let lat = -90 + STEP; lat < 90; lat += STEP) // parallels
+          for (let lon = 0; lon < 360; lon += SEG) v.push(...at(lat, lon), ...at(lat, lon + SEG));
+        for (let lon = 0; lon < 360; lon += STEP) // meridians
+          for (let lat = -90; lat < 90; lat += SEG) v.push(...at(lat, lon), ...at(lat + SEG, lon));
+        L.radius = radius;
+        L.data = new Float32Array(v);
+        L.count = v.length / 3;
+        gl.bindBuffer(gl.ARRAY_BUFFER, L.buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, L.data, gl.DYNAMIC_DRAW);
+      }
+      if (depthFirst) {
+        gl.colorMask(false, false, false, false);
+        this.draw(vp, eye, [0, 0, 0], Infinity, hide);
+        gl.colorMask(true, true, true, true);
+      }
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); // keep the canvas opaque
+      gl.useProgram(L.prog);
+      gl.bindVertexArray(L.vao);
+      gl.uniformMatrix4fv(L.vp, false, vp);
+      gl.drawArrays(gl.LINES, 0, L.count);
+      gl.bindVertexArray(null);
+      gl.disable(gl.BLEND);
+      gl.depthFunc(gl.LESS);
     }
 
     // Outline of the named objects as seen from a point: their convex hull, slightly enlarged,

@@ -8,8 +8,8 @@
   let scene = null, sceneName = null, pano = null;
   let view = "map", tool = "select", source = "preview", selected = null, selectedZone = null, connectFrom = null;
   // Editing zones in the node view. sketch: corners of a zone being drawn. tracing: {names, polygon} under the mouse.
-  // zoneTool "pick" adds objects to the selected visibility rule.
-  let zoneTool = "select", sketch = [], tracing = null, corner = null, nodeMouse = null;
+  // zoneTool "pick" adds objects to the selected visibility rule. "focus" sets the node's focal distance from an object.
+  let zoneTool = "select", sketch = [], tracing = null, corner = null, nodeMouse = null, focusPreview = false;
   // Side panel for game logic: the list, or one variable or rule
   let logicOpen = false, selectedVar = null, selectedRule = null;
   // Side panel for media: {} the list, {icon: id} or {area: id} one thing in it
@@ -592,6 +592,7 @@
     } else if (current()) {
       if (source !== "preview" && pano.tex) pano.draw(cam, w / h);
       else if (scene) scene.drawFrom(PNC.position(current()), cam, w / h, hider(viewHidden()));
+      if (focusPreview && scene) scene.drawFocusSphere(PNC.position(current()), cam, w / h, hider(viewHidden()), Math.max(0.01, PNC.focusOf(project, current()).distance), source !== "preview" && !!pano.tex);
       drawZones(w, h);
     }
   }
@@ -1202,6 +1203,29 @@
     }
     return out;
   }
+  // Focal blur settings: the game's defaults (target is the project) or one node's overrides (target is the node)
+  function focusFields(target, node) {
+    const base = PNC.focusOf(project, null), eff = PNC.focusOf(project, node), own = (node && node.focus) || {};
+    const set = (key, value) => commit(() => {
+      const next = { ...target.focus };
+      if (value === undefined) delete next[key]; else next[key] = value;
+      if (Object.keys(next).length) target.focus = next; else delete target.focus;
+    });
+    const out = [];
+    if (node) {
+      const s = el("select", { onchange: () => set("on", s.value === "" ? undefined : s.value === "on") },
+        el("option", { value: "", textContent: `Game's (${base.on ? "on" : "off"})` }), el("option", { value: "on", textContent: "On" }), el("option", { value: "off", textContent: "Off" }));
+      s.value = own.on === undefined ? "" : own.on ? "on" : "off";
+      out.push(field("Focal blur", s));
+    } else {
+      out.push(el("label", { className: "check" }, el("input", { type: "checkbox", checked: base.on, onchange: (e) => set("on", e.target.checked) }), "Focal blur on"));
+    }
+    out.push(
+      numberField("Focal distance", eff.distance, (v) => set("distance", v), { min: 0.01, scrub: 0.05 }),
+      numberField("F-stop", eff.fstop, (v) => set("fstop", v), { min: 0.01, scrub: 0.01 }));
+    if (node && Object.keys(own).length) out.push(button("Use the game's settings", () => commit(() => { delete node.focus; })));
+    return out;
+  }
   function nodePanel(n) {
     const isStart = project.start && project.start.node === n.id;
     const out = [
@@ -1216,8 +1240,13 @@
         !isStart && button("Start the game here", () => commit(() => { project.start = { node: n.id, yaw: view === "node" ? cam.yaw : 0, pitch: view === "node" ? cam.pitch : 0 }; })),
         isStart && view === "node" && button("Start facing this way", () => { commit(() => { project.start = { node: n.id, yaw: cam.yaw, pitch: cam.pitch }; }); toast("The game will start facing this way."); })),
       isStart && el("p", { textContent: "The game starts here." }),
+      el("h3", { textContent: "Focal blur" }),
+      ...focusFields(n, n),
     ];
     if (view === "node") {
+      out.push(el("div", { className: "buttons" },
+        button(zoneTool === "focus" ? "Cancel" : "Pick focus object", () => setZoneTool(zoneTool === "focus" ? "select" : "focus"), { title: "Click an object in the view to focus on it" }),
+        button(focusPreview ? "Hide distance" : "Preview distance", () => { focusPreview = !focusPreview; refresh(); }, { ariaPressed: String(focusPreview), title: "Show a red wireframe sphere at the focal distance: what it touches is in focus" })));
       out.push(el("h3", { textContent: "Click zones" }));
       for (const z of zonesOf(n)) out.push(el("div", { className: "row" },
         button(z.name, () => selectZone(z.id, true), { className: "name", title: "Show and edit this zone" }), ...zoneTags(n, z)));
@@ -1630,7 +1659,10 @@
       el("label", { className: "above", htmlFor: "camera-proxy", textContent: "Camera stand-in object" }),
       el("input", { id: "camera-proxy", value: project.cameraProxy || "", placeholder: "None", title: "The name of an object in the Blender scene, such as an empty",
         onchange: (e) => commit(() => setOptional(project, "cameraProxy", e.target.value.trim() || undefined)) }),
-      el("p", { textContent: "While rendering, this object is moved to wherever the camera is, so that a Track To constraint or a driver can follow the camera. The preview here does not show that." }));
+      el("p", { textContent: "While rendering, this object is moved to wherever the camera is, so that a Track To constraint or a driver can follow the camera. The preview here does not show that." }),
+      el("h3", { textContent: "Focal blur" }),
+      ...focusFields(project, null),
+      el("p", { textContent: "These are the defaults for every node, and each node can override them. The distance is in scene units, measured from the camera in every direction." }));
     for (const q of ["draft", "final"]) {
       const s = project.quality[q], todo = project.nodes.reduce((v, n) => v + missing(n, q), 0);
       const times = project.nodes.flatMap((n) => viewsOf(n).map((v) => v[q])).filter(Boolean).map((r) => r.seconds);
@@ -1691,6 +1723,7 @@
       ? (source !== "preview" && !r[source] ? "This render does not exist yet, so the preview is shown. " : "") + (
         zoneTool === "draw" ? (sketch.length > 2 ? "Click the first corner or press Return to finish. Backspace removes the last corner." : "Click to place corners. Drag to look around.")
         : zoneTool === "trace" ? (tracing ? tracing.names[tracing.names.length - 1] + ". Click to trace it" + (canExtend() ? ", or Shift-click to add it to the selected zone." : ".") : "Point at an object. Drag to look around.")
+        : zoneTool === "focus" ? (tracing ? tracing.names[0] + ". Click to focus on it." : "Point at the object to focus on. Drag to look around.")
         : zoneTool === "pick" ? (tracing ? tracing.names[0] + ". Click to add it to the rule." : "Point at an object. Drag to look around.")
         : "Drag to look. Click a zone to edit it, double-click to click it as the player would.")
       : tool === "add" ? "Click to drop a node on the surface you see."
@@ -1895,6 +1928,15 @@
     } else addZone(t.polygon, t.names);
   }
 
+  // Focus on the object under the mouse: its distance from the node
+  function focusClick(x, y) {
+    const n = current(), hit = scene && scene.raycast(PNC.position(n), dirAt(x, y), Infinity, { skip: hider(viewHidden()) });
+    if (!hit) return;
+    const distance = Math.round(hit.t * 1000) / 1000;
+    commit(() => { n.focus = { ...n.focus, distance }; });
+    setZoneTool("select");
+    toast(`Focal distance set to ${distance} (${hit.object.name}).` + (PNC.focusOf(project, n).on ? "" : " Focal blur is off for this node."));
+  }
   function pickClick(x, y) {
     const r = ruleById(selectedRule), t = traceAt(x, y, false);
     if (!r || !t) return;
@@ -1909,7 +1951,7 @@
     hover: (x, y, e) => {
       nodeMouse = [x, y];
       if (zoneTool === "draw") { if (sketch.length) redraw(); return; }
-      if (zoneTool === "trace" || zoneTool === "pick") return showTrace(x, y, zoneTool === "trace" && e.shiftKey);
+      if (zoneTool === "trace" || zoneTool === "pick" || zoneTool === "focus") return showTrace(x, y, zoneTool === "trace" && e.shiftKey);
       const z = zoneUnder(x, y);
       overlay.style.cursor = handleUnder(x, y) ? "crosshair" : z && z.id === selectedZone ? "move" : z ? "pointer" : "grab";
     },
@@ -1917,6 +1959,7 @@
       if (zoneTool === "draw") return sketchClick(x, y);
       if (zoneTool === "trace") return traceClick(x, y, e.shiftKey);
       if (zoneTool === "pick") return pickClick(x, y);
+      if (zoneTool === "focus") return focusClick(x, y);
       const z = zoneUnder(x, y);
       selectZone(z ? z.id : null);
     },

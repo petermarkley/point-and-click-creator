@@ -420,7 +420,10 @@ class Game:
                   q["width"], q["samples"], sorted(view["hidden"])]
         if view["collections"]:
             recipe.append(sorted(view["collections"]))
-        if project.get("cameraProxy"):  # only when set, so that older renders stay valid
+        focus = focus_of(project, node)
+        if focus:  # only when on, so that older renders stay valid
+            recipe.append(["focus", round(focus["distance"], 4), round(focus["fstop"], 3)])
+        if project.get("cameraProxy"):
             recipe.append(["proxy", project["cameraProxy"]])
         return hashlib.sha1(json.dumps(recipe).encode()).hexdigest()[:16]
 
@@ -561,7 +564,8 @@ class Game:
                     seen.add(key)
                     items.append({"key": key, "label": node["name"] + (", " + view["label"] if view["label"] else ""),
                                   "position": position(node), "hidden": view["hidden"],
-                                  "hiddenCollections": view["collections"]})
+                                  "hiddenCollections": view["collections"],
+                                  "focus": focus_of(project, node)})
         if not items:
             raise UserError("Those renders are already up to date.")
         q = project["quality"][quality]
@@ -604,6 +608,17 @@ def views(node):
     Each is {bits, label, hidden: [object names], collections: [collection names]}."""
     planned = (node.get("plan") or {}).get("views")
     return planned or [{"bits": "", "label": "", "hidden": [], "collections": []}]
+
+
+def focus_of(project, node):
+    """The focal blur settings a node renders with, or None if it has none. Keep in step with PNC.focusOf."""
+    own = {**{"on": False, "distance": 10, "fstop": 2.8}, **(project.get("focus") or {}), **(node.get("focus") or {})}
+    if not own["on"]:
+        return None
+    try:
+        return {"distance": max(0.001, float(own["distance"])), "fstop": max(0.01, float(own["fstop"]))}
+    except (TypeError, ValueError):
+        raise UserError("The focal blur settings are not numbers.")
 
 
 def position(node):

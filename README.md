@@ -55,6 +55,19 @@ Keys in the overhead view: V select, N add node, C connect, F fit, Delete, Cmd/C
 
 In the node view: V select, D draw zone, T trace object, Escape to step back.
 
+## Focal blur
+
+The project panel has defaults for every node: **Focal blur on**, **Focal distance** and **F-stop**. Each node can
+override any of the three in its own panel (**Use the game's settings** undoes that). The blur is made by Blender
+when it renders, so changing any of them makes that node's renders out of date.
+
+- The distance is in scene units, measured outwards from the node in every direction.
+- In the node view, **Pick focus object** then click an object to set the distance to where it is.
+  **Preview distance** draws a faint red wireframe sphere of that radius around the node. Objects nearer than the
+  sphere hide it, so where it meets things shows the edge of what is in focus. Edit the distance while it is on.
+- The aperture follows Blender's camera, whose lens is 50 mm, so scenes built at a small scale need a much smaller
+  f-stop than a photographer would use. Try a low f-stop and compare renders.
+
 ## Click zones
 
 - **Automatic zones** come from Connect and follow both nodes. **Size (%)** makes one bigger or

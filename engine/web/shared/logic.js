@@ -27,6 +27,11 @@
   // Does this op take a value?
   PNC.takesValue = (type, op) => type !== "bool" && op !== "next";
 
+  // Focal blur. The game has defaults, project.focus = {on, distance, fstop}, and a node can override
+  // any of the three with its own node.focus. Distance is in scene units. Keep in step with focus_of in server.py.
+  PNC.FOCUS = { on: false, distance: 10, fstop: 2.8 };
+  PNC.focusOf = (project, node) => ({ ...PNC.FOCUS, ...(project.focus || {}), ...((node && node.focus) || {}) });
+
   PNC.initialState = (variables) => Object.fromEntries(variables.map((v) => [v.id, v.initial]));
 
   PNC.test = function (t, state) {

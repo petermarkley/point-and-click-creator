@@ -4,7 +4,8 @@ Run by Blender:  blender -b scene.blend -P render_job.py -- job.json
 job.json: {"out": dir, "width": px, "samples": n,
            "cameraProxy": name of an object to put where the camera is for each render, or "",
            "items": [{"key": str, "label": str, "position": [x, y, z],
-                      "hidden": [object names], "hiddenCollections": [collection names]}]}
+                      "hidden": [object names], "hiddenCollections": [collection names],
+                      "focus": null, or {"distance": scene units, "fstop": f-number} for focal blur}]}
 Hiding a collection hides every object in it, including those in collections inside it.
 Each finished panorama becomes  out/<key>/pano.jpg + meta.json. It is twice as wide as high,
 its centre faces +Y, and +X is to the right of that.
@@ -97,6 +98,12 @@ def main(path):
         began = time.time()
         progress(text="Rendering %s (%d of %d)" % (item["label"], n + 1, total), done=n, total=total, finished=n)
         cam.location = item["position"]
+        focus = item.get("focus")
+        cam.data.dof.use_dof = bool(focus)
+        if focus:
+            cam.data.dof.focus_object = None
+            cam.data.dof.focus_distance = focus["distance"]
+            cam.data.dof.aperture_fstop = focus["fstop"]
         if proxy:
             follow(proxy, item["position"])
         scene.render.filepath = os.path.join(tmp, "pano.jpg")
