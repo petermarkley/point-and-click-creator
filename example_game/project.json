@@ -1,6 +1,6 @@
 {
  "format": 3,
- "rev": 471,
+ "rev": 503,
  "title": "Pikachu Village",
  "blend": "env_scene_src/pikachu_village.blend",
  "defaultEye": 1.6,
@@ -1220,7 +1220,9 @@
        ],
        "go": null,
        "text": {
-        "text": "A glass of water ... yum!\nClick again here to win the game."
+        "text": "A glass of water ... yum!\nClick again here to win the game.",
+        "min": 1,
+        "max": 4
        },
        "sound": "clink.wav"
       },
@@ -1235,6 +1237,45 @@
        "go": null,
        "win": true,
        "sound": "@default/sfx/ready/fanfare.wav"
+      }
+     ]
+    },
+    {
+     "id": "zz0u5jg1",
+     "shape": {
+      "polygon": [
+       [
+        -0.1878676,
+        -0.5956303,
+        0.7809804
+       ],
+       [
+        -0.189321,
+        0.6009464,
+        0.7765443
+       ],
+       [
+        -0.6318576,
+        0.5767349,
+        0.5178154
+       ],
+       [
+        -0.6245363,
+        -0.5939939,
+        0.5070755
+       ]
+      ],
+      "eye": [
+       -14.964658678622385,
+       -39.87887496312541,
+       1.1100000202655802
+      ]
+     },
+     "actions": [
+      {
+       "when": [],
+       "set": [],
+       "go": "nekyc4ym"
       }
      ]
     }
@@ -1415,7 +1456,7 @@
        "go": null,
        "text": {
         "text": "You found a pikachu!",
-        "min": 1,
+        "min": 0.1,
         "max": 4
        }
       }
@@ -1497,7 +1538,7 @@
        "go": null,
        "text": {
         "text": "You found a pikachu!",
-        "min": 1,
+        "min": 0.1,
         "max": 4
        }
       }
@@ -1750,7 +1791,7 @@
        "go": null,
        "text": {
         "text": "You found a pikachu!",
-        "min": 1,
+        "min": 0.1,
         "max": 4
        }
       }
@@ -2233,7 +2274,7 @@
        "go": null,
        "text": {
         "text": "You found a pikachu!",
-        "min": 1,
+        "min": 0.1,
         "max": 4
        }
       }
@@ -2323,7 +2364,7 @@
        "go": null,
        "text": {
         "text": "You found a pikachu!",
-        "min": 1,
+        "min": 0.1,
         "max": 4
        }
       }
@@ -2551,7 +2592,7 @@
        "go": null,
        "text": {
         "text": "You found a pikachu!",
-        "min": 1,
+        "min": 0.1,
         "max": 4
        }
       }
@@ -2641,7 +2682,7 @@
        "go": null,
        "text": {
         "text": "You found a pikachu!",
-        "min": 1,
+        "min": 0.1,
         "max": 4
        }
       }
@@ -3011,6 +3052,35 @@
      ]
     }
    ]
+  },
+  {
+   "id": "nekyc4ym",
+   "name": "Node 45",
+   "x": -16.828306968903743,
+   "y": -40.05,
+   "floor": 3,
+   "eye": 1.6,
+   "zones": [],
+   "closeup": {
+    "parent": "ncsuivmt",
+    "view": {
+     "yaw": -1.557512323598392,
+     "pitch": -0.5226353504618659,
+     "half": 0.828
+    },
+    "margin": 0.15,
+    "scale": 2,
+    "back": {
+     "id": "@back",
+     "actions": [
+      {
+       "when": [],
+       "set": [],
+       "go": "ncsuivmt"
+      }
+     ]
+    }
+   }
   }
  ],
  "variables": [
@@ -3209,5 +3279,13 @@
     }
    ]
   }
- ]
+ ],
+ "startScreen": {
+  "image": "img-overview.png",
+  "text": "Find the special cup!"
+ },
+ "endScreen": {
+  "image": "img-victory.png",
+  "text": "Good job!"
+ }
 }

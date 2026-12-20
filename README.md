@@ -42,6 +42,10 @@ If Blender is not in `/Applications`, set the `BLENDER` environment variable to 
 4. Double-click a node to look around from it.
 5. Add or reshape click zones in the node view (see below).
 6. Give the game a way to win: draw a zone on the goal, then set **Then** to **Win the game** under **When clicked**.
+   - **Camera stand-in object** (project panel, under Rendering): an object in your scene, such as an empty, that is
+     moved to the camera's position for each render. A Track To constraint on another object can then point at
+     the camera, which cannot be a target itself because it only exists while rendering. Drivers that read the
+     object's position follow too. The editor's preview does not show this.
 7. **Render all drafts** while working, and **Render all finals** when the layout is settled.
    They render every node that has no up-to-date image. Moving a node makes its own renders
    out of date; editing the `.blend` makes all of them out of date.
@@ -50,6 +54,56 @@ If Blender is not in `/Applications`, set the `BLENDER` environment variable to 
 Keys in the overhead view: V select, N add node, C connect, F fit, Delete, Cmd/Ctrl-Z undo.
 
 In the node view: V select, D draw zone, T trace object, Escape to step back.
+
+## Focal blur
+
+The project panel has defaults for every node: **Focal blur on**, **Focal distance** and **F-stop**. Each node can
+override any of the three in its own panel (**Use the game's settings** undoes that). The blur is made by Blender
+when it renders, so changing any of them makes that node's renders out of date.
+
+- The distance is in scene units, measured outwards from the node in every direction.
+- In the node view, **Pick focus object** then click an object to set the distance to where it is.
+  **Preview distance** draws a faint red wireframe sphere of that radius around the node. Objects nearer than the
+  sphere hide it, so where it meets things shows the edge of what is in focus. Edit the distance while it is on.
+- The aperture follows Blender's camera, whose lens is 50 mm, so scenes built at a small scale need a much smaller
+  f-stop than a photographer would use. Try a low f-stop and compare renders.
+
+## Closeups
+
+A closeup is a node with a fixed view, for looking at one thing more closely: a mailbox, a trapdoor. In the node
+view, tick **Make closeup** in the node panel.
+
+- **Parent:** the node it backs out to. Its own position is separate: put it nearer the subject than the parent.
+- **Set view:** look at the subject, zoom and pan until it fills the window as you want the player to see it,
+  then click **Set view**. It keeps the direction you are facing and how wide the long side of the window is,
+  not its shape. The amber outline is the frame as a window shaped like yours shows it, the dashed one is the outer edge of
+  the margin, and the faint dotted square is what gets rendered: big enough for a window of any shape. The view can
+  face any way, including straight up or down.
+- **Margin:** how much more than the frame the player can look at, as a share of the frame's size on each side, along
+  each of its sides. In a wider or taller window than yours the outer edge on the short side is nearer, because the
+  frame is smaller there. Some of the render is then never reachable.
+- **Resolution:** how many times more pixels per degree than an ordinary node. Only the part of the
+  panorama the frame and margin cover is rendered, as a square, at that resolution. Frames wider than about 170° are refused.
+- **Getting in:** give the parent a zone that goes to the closeup, as for any node. The Connect tool makes just that
+  one zone, with no way back, since the closeup has its own. A closeup can also have zones to other nodes, and other nodes can have
+  zones into it. If the closeup stands where the parent does, the automatic zone is the frame's shape.
+- **Getting out:** the player backs out with the **< Back** button, the Escape key, or by pushing the view out through
+  the margin. Looking within the frame is free. The margin pushes back harder towards its outer edge, and
+  letting go in it eases the view back. Select **< Back** in the node view or its list to give it outcomes like any zone's:
+  conditions, variable changes, text, sound. It always leads to the parent. If no outcome holds, Back is off
+  and the edge is a wall. The player arrives in the parent facing the middle of the zone that led in.
+- **Windows:** the game does not depend on the shape of the player's window. Each window shows the frame with
+  its own long side as wide as the one you set, and its short side as it comes. What a window shows beyond that,
+  on a wide or tall one, is margin, so looking there pushes back like the margin does.
+- Going in and out is silent, unless an outcome or its connection has its own sound. Music carries on from the
+  parent unless the closeup has its own. Everything else works as for any node, including visibility
+  rules, which only count what the closeup can see.
+- Moving nodes does not change a closeup's view. Moving a closeup makes its renders out of date.
+
+## Arriving
+
+In the player the first view of a node faces away from the middle of the zone that leads back to where the player
+came from. Without such a zone it is the heading of the move.
 
 ## Click zones
 
@@ -88,6 +142,9 @@ Open **Logic** in the top bar.
 - **Test state** (in the node view) sets the variables used to show the node and its zones.
   Double-click a zone to click it as the player would.
 - **Ending:** the title shown when the player wins, above their time and score.
+- **Hero images:** the start page (in the project panel) and the ending (in Logic) can each have a picture and a line of
+  text under the title. The picture is shrunk to fit the window width, at most 840 pixels. Pick it from your game's files like any
+  other image. Credits for it are optional: if it comes from your own scene, use an additional credit under Media.
 - **Checks** (at the bottom of Logic) play through every situation the player can reach: each node with
   each combination of variable values. They report a game nobody can win, places where the player can
   get stuck, nodes nobody can reach, zones nobody can click and outcomes that never happen. **Show**

@@ -11,7 +11,103 @@
   let live = false, speech = null, icons = new Map(), cursors = new Map(), cursorNow = "";
   // Not before 2026, whatever the player's clock says
   document.querySelector("#software .year").textContent = Math.max(2026, new Date().getFullYear());
+  // Hero pictures for the start and end pages, as object URLs
+  let heroes = {};
+  async function loadHeroes() {
+    for (const url of Object.values(heroes)) URL.revokeObjectURL(url);
+    heroes = {};
+    for (const key of ["startScreen", "endScreen"]) {
+      const file = (game[key] || {}).image;
+      if (!file) continue;
+      const ext = file.split(".").pop().toLowerCase();
+      try { heroes[key] = URL.createObjectURL(await pack.blob("assets/" + file, "image/" + (ext === "jpg" ? "jpeg" : ext))); }
+      catch (e) { console.warn(`Could not show ${file}:`, e); }
+    }
+  }
+  function showHero(key) {
+    const s = (key && game[key]) || {}, img = $("hero"), line = $("tagline");
+    if (key && heroes[key]) img.src = heroes[key]; else img.removeAttribute("src");
+    img.hidden = !(key && heroes[key]);
+    line.textContent = s.text || "";
+    line.hidden = !s.text;
+  }
   const sound = new PNC.Sound(async (file) => (await pack.blob("assets/" + file)).arrayBuffer());
+
+  // ----- closeups. cu is the looking-about state of the closeup the player is in, or null.
+  let cu = null, playerFov = null, held = 0, settling = 0, easing = 0;
+  const zonesOf = (node) => (node.closeup ? [...node.zones, node.closeup.back] : node.zones);
+  const backOutcome = () => (cu && here !== null ? PNC.outcome(game.nodes[here].closeup.back, state) : null);
+  const shape = () => canvas.clientWidth / (canvas.clientHeight || 1) || 1.6;
+  function syncCam() {
+    cam.basis = cu.basis();
+    cam.fov = cu.fov;
+    Object.assign(cam, PNC.yawPitch(cam.basis.f)); // for saving
+  }
+  function stillView() {
+    clearTimeout(settling);
+    cancelAnimationFrame(easing);
+    easing = 0;
+  }
+  function startCloseup(id, node) {
+    if (!cu) playerFov = cam.fov; // the zoom they had outside, for when they come out
+    stillView();
+    cu = Object.assign(new PNC.Closeup(node.closeup), { id });
+    cu.fit(shape());
+    cu.rest();
+    syncCam();
+  }
+  function endCloseup() {
+    if (!cu) return;
+    stillView();
+    cu = null;
+    delete cam.basis;
+    cam.fov = playerFov;
+  }
+  // Looking about in a closeup. Returns true if it was dealt with.
+  function lookCloseup(dLon, dLat, zoom) {
+    if (!cu || moving) return !!cu;
+    stillView();
+    const reached = cu.move(dLon, dLat, zoom, !backOutcome());
+    syncCam();
+    hover();
+    draw();
+    if (!reached || !backOut()) settleSoon();
+    return true;
+  }
+  // Let go in the margin: ease back to the nearest view outside it
+  function settleSoon() {
+    clearTimeout(settling);
+    settling = setTimeout(() => {
+      const to = cu && !held && cu.settleAt();
+      if (!to) return;
+      const from = { lon: cu.lon, lat: cu.lat, fov: cu.fov }, began = performance.now();
+      const step = () => {
+        if (!cu) return;
+        // not the frame's own timestamp: that can be from before began, and then the view would first move the wrong way
+        const t = PNC.clamp((performance.now() - began) / 320, 0, 1), k = 1 - Math.pow(1 - t, 3);
+        cu.lon = from.lon + (to.lon - from.lon) * k;
+        cu.lat = from.lat + (to.lat - from.lat) * k;
+        cu.fov = Math.exp(Math.log(from.fov) + (Math.log(to.fov) - Math.log(from.fov)) * k);
+        syncCam();
+        hover();
+        draw();
+        easing = t < 1 ? requestAnimationFrame(step) : 0;
+      };
+      easing = requestAnimationFrame(step);
+    }, 140);
+  }
+  // Back out of the closeup, the way the Back outcomes say. False if that is not possible now.
+  function backOut() {
+    if (!cu || moving) return false;
+    if (speech) { if (speech.ready) hush(); return false; }
+    const a = backOutcome();
+    if (!a) return false;
+    perform(a);
+    return true;
+  }
+  function updateBack() {
+    $("back").hidden = !(cu && $("cover").hidden && backOutcome());
+  }
 
   function draw() {
     if (queued) return;
@@ -22,6 +118,13 @@
       const w = Math.round(cw * s), h = Math.round(ch * s);
       for (const c of [canvas, layer]) if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
       gl.viewport(0, 0, w, h);
+      if (cu && Math.abs(cu.aspect - cw / ch) > 1e-3) { // the window changed shape
+        const atRest = cu.lon === 0 && cu.lat === 0 && cu.fov === cu.restFov;
+        cu.fit(cw / ch);
+        if (atRest) cu.rest(); else cu.fov = PNC.clamp(cu.fov, cu.minFov, cu.maxFov);
+        syncCam();
+        settleSoon();
+      }
       if (pano.tex) pano.draw(cam, w / h);
       // the zone under the mouse, faintly
       ink.setTransform(s, 0, 0, s, 0, 0);
@@ -55,12 +158,16 @@
     hover();
     canvas.className = "busy";
     try {
-      pano.show(await load(imageOf(node)));
+      pano.show(await load(imageOf(node)), node.closeup ? PNC.cropOf(node.closeup) : null);
       here = id;
       PNC.fillHud($("icons"), $("values"), game, state, (file) => icons.get(file));
       $("hud").hidden = false;
       if (live) tune();
-      if (yaw !== undefined) { cam.yaw = yaw; cam.pitch = pitch; }
+      if (node.closeup) { if (!cu || cu.id !== id) startCloseup(id, node); } // else the view stays as it is
+      else {
+        endCloseup();
+        if (yaw !== undefined) { cam.yaw = yaw; cam.pitch = pitch; }
+      }
     } finally {
       moving = false;
       canvas.className = "";
@@ -69,7 +176,7 @@
     draw();
     save();
     // Keep this node's renders, so things change at once, and the ones next door as they look now
-    const next = node.zones.flatMap((z) => z.actions.map((a) => a.go)).filter(Boolean);
+    const next = zonesOf(node).flatMap((z) => z.actions.map((a) => a.go)).filter(Boolean);
     const keep = new Set([...Object.values(node.images), ...next.map((k) => imageOf(game.nodes[k]))]);
     for (const [key, p] of images) if (!keep.has(key)) {
       images.delete(key);
@@ -83,7 +190,7 @@
     const node = game.nodes[here];
     sound.setMusic(PNC.musicFor(game, node, state));
     const effects = new Set(), tracks = new Set();
-    for (const z of node.zones) {
+    for (const z of zonesOf(node)) {
       for (const a of z.actions) effects.add(PNC.clickSound(game, here, a));
       const a = PNC.outcome(z, state);
       if (!a) continue;
@@ -132,20 +239,31 @@
     const file = z ? PNC.cursorFor(game, PNC.outcome(z, state)) : "";
     if (file !== cursorNow) { cursorNow = file; PNC.setCursor(canvas, cursors.get(file)); }
     if (z !== hovered) { hovered = z; draw(); }
+    updateBack();
+  }
+
+  // The yaw and pitch to start with in a node, arriving from another
+  function arrive(from, to) {
+    const out = game.nodes[from].closeup && game.nodes[from].closeup.parent === to ? game.nodes[from].closeup.view : null;
+    const v = PNC.arrivalView(game.nodes[to].zones, from, game.nodes[from].position, game.nodes[to].position, cam.yaw, out);
+    return [v.yaw, v.pitch];
   }
 
   function click(x, y) {
     if (speech) { if (speech.ready) hush(); return; }
     const zone = !moving && zoneUnder(x, y);
-    if (!zone) return;
-    const a = PNC.outcome(zone, state), playedFor = Date.now() - started, inGame = game;
+    if (zone) perform(PNC.outcome(zone, state));
+  }
+  // Do what a click on a zone, or on Back, does
+  function perform(a) {
+    const playedFor = Date.now() - started, inGame = game;
     sound.play(PNC.clickSound(game, here, a));
     state = PNC.apply(a.set, state, game.variables);
     if (a.win) {
       playing = false; // the clock stops at the winning click
       if (!a.text) return win(playedFor);
     } else save();
-    const shown = a.go ? enter(a.go, PNC.arrivalYaw(game.nodes[here].position, game.nodes[a.go].position, cam.yaw), 0)
+    const shown = a.go ? enter(a.go, ...arrive(here, a.go))
       : enter(here); // a variable may have changed what this node looks like
     shown.then(() => {
       if (a.text && game === inGame) say(a.text, a.win ? () => win(playedFor) : null);
@@ -184,6 +302,7 @@
     line("Time", clock(time));
     for (const v of game.variables) if (v.score) line(v.name, PNC.showValue(v, state[v.id]));
     $("title").textContent = game.ending || "The end";
+    showHero("endScreen");
     $("message").textContent = "";
     $("begin").hidden = $("resume").hidden = true;
     score.hidden = false;
@@ -191,7 +310,8 @@
     $("cover").hidden = false;
     $("cover").scrollTop = 0;
     hover();
-    $("again").focus();
+    $("again").focus({ preventScroll: true }); // focusing would scroll the button into view
+    $("cover").scrollTop = 0;
   }
   // Start over, or carry on from saved progress
   async function begin(progress) {
@@ -239,12 +359,15 @@
     live = false;
     clearSpeech();
     sound.stop();
-    $("hud").hidden = $("mute").hidden = $("credits").hidden = true;
+    $("hud").hidden = $("mute").hidden = $("credits").hidden = $("back").hidden = true;
+    endCloseup();
   }
   function fail(e) {
+    busy(false);
     quiet();
     $("cover").hidden = false;
     $("title").textContent = "This game could not be opened";
+    showHero(null);
     $("message").textContent = e.message;
     $("begin").hidden = $("resume").hidden = $("again").hidden = $("score").hidden = true;
     playing = false;
@@ -291,8 +414,16 @@
     PNC.setCursor(canvas, null);
   }
 
+  // The loading indicator: a bar when the share done is known (0 to 1), else a spinner
+  function busy(on, share) {
+    const box = $("loading"), bar = $("loading-bar");
+    box.hidden = !on;
+    box.classList.toggle("known", on && share !== undefined);
+    bar.style.width = share === undefined ? "" : Math.round(share * 100) + "%";
+  }
   async function open(blob) {
     try {
+      busy(true, undefined);
       pack = await PNC.openPackage(blob);
       game = upgrade(JSON.parse(await (await pack.blob("game.json")).text()));
       if (game.format !== 3) throw new Error("This game needs a different version of the player.");
@@ -302,9 +433,11 @@
       quiet();
       $("cover").hidden = false; // a game can be dropped onto one being played
       await loadPictures();
+      await loadHeroes();
       $("mute").hidden = !(game.assets || []).some((file) => PNC.AUDIO_FILE.test(file));
       const progress = saved();
       document.title = $("title").textContent = game.title;
+      showHero("startScreen");
       showCredits();
       $("cover").scrollTop = 0;
       $("message").textContent = progress ? `You have a game in progress (${clock(progress.elapsed)} so far).` : "Drag to look around. Click to move.";
@@ -313,12 +446,12 @@
       $("begin").textContent = progress ? "Start over" : "Begin";
       $("resume").hidden = !progress;
       $("resume").onclick = () => { sound.wake(); begin(progress).catch(fail); };
-      (progress ? $("resume") : $("begin")).focus();
+      (progress ? $("resume") : $("begin")).focus({ preventScroll: true });
       cam.fov = 70 * PNC.DEG;
       state = progress ? progress.state : PNC.initialState(game.variables);
       if (progress) await enter(progress.node, progress.yaw, progress.pitch);
       else await enter(game.start.node, game.start.yaw, game.start.pitch);
-    } catch (e) { fail(e); }
+    } catch (e) { fail(e); } finally { busy(false); }
   }
 
   function showMuted(on) {
@@ -349,9 +482,14 @@
   PNC.lookControls(canvas, cam, {
     enabled: () => here !== null && $("cover").hidden,
     change: () => { hover(); draw(); },
+    move: lookCloseup,
     hover,
     click,
   });
+  canvas.addEventListener("pointerdown", () => { held++; });
+  for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => { held = Math.max(0, held - 1); if (cu) settleSoon(); });
+  $("back").addEventListener("click", () => { sound.wake(); backOut(); });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape" && cu && $("cover").hidden) backOut(); });
   window.addEventListener("resize", () => {
     if (pano) draw();
     if (speech) fitSpeech();
@@ -381,9 +519,24 @@
     $("title").textContent = "Loading";
     $("message").textContent = "";
     $("open").hidden = true;
-    fetch(url, { cache: "no-cache" }).then((r) => { // no-cache: check for a newer build
+    busy(true, 0);
+    fetch(url, { cache: "no-cache" }).then(async (r) => { // no-cache: check for a newer build
       if (!r.ok) throw new Error("The game file was not found.");
-      return r.arrayBuffer(); // not r.blob(): Chrome can fail that above 10 MB when the disk is nearly full
+      // Read in pieces to show progress. Not r.blob(): Chrome can fail that above 10 MB when the disk is nearly full.
+      // A compressing server hides the real size, so the bar is only trusted when the total is known and not exceeded.
+      const total = Number(r.headers.get("Content-Length")) || 0, chunks = [];
+      let got = 0;
+      if (!r.body) return r.arrayBuffer();
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        got += value.length;
+        busy(true, total && got <= total ? got / total : undefined);
+      }
+      busy(true, undefined); // downloaded: now unpacking and preparing
+      return new Blob(chunks).arrayBuffer();
     }).then((data) => open(new Blob([data])), () => fail(new Error("The game file could not be downloaded. You can choose a copy from your computer instead.")));
   }
 })();

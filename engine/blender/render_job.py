@@ -2,8 +2,15 @@
 
 Run by Blender:  blender -b scene.blend -P render_job.py -- job.json
 job.json: {"out": dir, "width": px, "samples": n,
+           "cameraProxy": name of an object to put where the camera is for each render, or "",
            "items": [{"key": str, "label": str, "position": [x, y, z],
-                      "hidden": [object names], "hiddenCollections": [collection names]}]}
+                      "hidden": [object names], "hiddenCollections": [collection names],
+                      "focus": null, or {"distance": scene units, "fstop": f-number} for focal blur,
+                      "crop": null, or {"yaw", "pitch", "a", "b", "width", "height"} for a closeup}]}
+A closeup renders only part of the panorama: the camera faces yaw and pitch (a compass heading and an
+elevation, in radians, as in the game) and shows longitudes -a to a and latitudes -b to b round that
+direction, in an image of width x height pixels, so it has the same pixels per degree across and down.
+Its centre faces the middle of the crop, with up at the top, and +X is to its right unless it faces straight up or down.
 Hiding a collection hides every object in it, including those in collections inside it.
 Each finished panorama becomes  out/<key>/pano.jpg + meta.json. It is twice as wide as high,
 its centre faces +Y, and +X is to the right of that.
@@ -17,6 +24,7 @@ import sys
 import time
 
 import bpy
+import mathutils
 
 
 def progress(**kw):
@@ -59,11 +67,48 @@ def setup(scene, job):
     return ob
 
 
+def aim(cam, scene, job, crop):
+    """Point the camera at a crop of the panorama, or at the whole of it."""
+    props = cam.data if hasattr(cam.data, "latitude_min") else cam.data.cycles
+    r = scene.render
+    if crop:
+        a, b = crop["a"], crop["b"]
+        r.resolution_x, r.resolution_y = crop["width"], crop["height"]
+        props.longitude_min, props.longitude_max, props.latitude_min, props.latitude_max = -a, a, -b, b
+        yaw, pitch = crop["yaw"], crop["pitch"]
+        # the same axes as PNC.basis in the player: f faces the view, r is to its right, u is up
+        f = mathutils.Vector((math.sin(yaw) * math.cos(pitch), math.cos(yaw) * math.cos(pitch), math.sin(pitch)))
+        right = mathutils.Vector((math.cos(yaw), -math.sin(yaw), 0))
+        up = right.cross(f)
+        # a camera looks down its -Z, with +X to its right and +Y up
+        m = mathutils.Matrix(((right.x, up.x, -f.x), (right.y, up.y, -f.y), (right.z, up.z, -f.z)))
+        cam.rotation_euler = m.to_euler()
+    else:
+        r.resolution_x, r.resolution_y = job["width"], job["width"] // 2
+        props.longitude_min, props.longitude_max, props.latitude_min, props.latitude_max = -math.pi, math.pi, -math.pi / 2, math.pi / 2
+        cam.rotation_euler = (math.pi / 2, 0, 0)  # level, facing +Y
+
+
+def follow(proxy, location):
+    """Put the proxy object where the camera is, so constraints and drivers that use it see the camera."""
+    bpy.context.view_layer.update()
+    here = mathutils.Vector(location)
+    if proxy.parent:
+        here = (proxy.parent.matrix_world @ proxy.matrix_parent_inverse).inverted() @ here
+    proxy.location = here
+    bpy.context.view_layer.update()
+
+
 def main(path):
     with open(path) as f:
         job = json.load(f)
     scene = bpy.context.scene
     cam = setup(scene, job)
+    proxy = None
+    if job.get("cameraProxy"):
+        proxy = bpy.data.objects.get(job["cameraProxy"])
+        if proxy is None:
+            raise RuntimeError('The scene has no object called "%s" to follow the camera. Check the project settings.' % job["cameraProxy"])
     originally_hidden = {o.name: o.hide_render for o in scene.objects}
     total = len(job["items"])
     for n, item in enumerate(job["items"]):
@@ -80,13 +125,23 @@ def main(path):
         began = time.time()
         progress(text="Rendering %s (%d of %d)" % (item["label"], n + 1, total), done=n, total=total, finished=n)
         cam.location = item["position"]
+        crop = item.get("crop")
+        aim(cam, scene, job, crop)
+        focus = item.get("focus")
+        cam.data.dof.use_dof = bool(focus)
+        if focus:
+            cam.data.dof.focus_object = None
+            cam.data.dof.focus_distance = focus["distance"]
+            cam.data.dof.aperture_fstop = focus["fstop"]
+        if proxy:
+            follow(proxy, item["position"])
         scene.render.filepath = os.path.join(tmp, "pano.jpg")
         bpy.ops.render.render(write_still=True)
         if not os.path.exists(scene.render.filepath):
             raise RuntimeError("Blender did not write " + scene.render.filepath)
         with open(os.path.join(tmp, "meta.json"), "w") as f:
-            json.dump({"seconds": round(time.time() - began, 1), "width": job["width"],
-                       "samples": job["samples"], "position": item["position"]}, f)
+            json.dump({"seconds": round(time.time() - began, 1), "width": crop["width"] if crop else job["width"],
+                       "samples": job["samples"], "position": item["position"], **({"crop": crop} if crop else {})}, f)
         shutil.rmtree(final, ignore_errors=True)
         os.rename(tmp, final)
     progress(text="Rendering finished", done=total, total=total, finished=total)
