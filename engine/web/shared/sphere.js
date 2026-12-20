@@ -123,8 +123,9 @@
     const a = PNC.position(from), b = PNC.position(to);
     // A closeup standing (nearly) where the node does has no direction from it, but its frame is just where it appears
     if (to.closeup && to.closeup.view && Math.hypot(...sub(b, a)) < 0.2 * Math.max(from.eye, to.eye)) {
-      const { yaw, pitch, tx, ty } = to.closeup.view, { f, r, u } = PNC.basis(yaw, pitch);
-      return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => norm(mix(f, r, 1, x * tx * size, u, y * ty * size)));
+      // (the player's window is not known here, so take a 4:3 one)
+      const { yaw, pitch } = to.closeup.view, half = PNC.viewHalf(to.closeup.view), { f, r, u } = PNC.basis(yaw, pitch);
+      return [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([x, y]) => norm(mix(f, r, 1, x * half * size, u, y * half * 0.75 * size)));
     }
     const d = sub([b[0], b[1], b[2] - to.eye / 2], a), dist = Math.hypot(...d) || 1;
     const half = Math.atan((0.6 * to.eye) / dist), k = 3 * size;
@@ -141,12 +142,19 @@
     return Math.hypot(dx, dy) > 0.1 * Math.abs(dz) && Math.hypot(dx, dy) > 1e-6 ? Math.atan2(dx, dy) : yaw;
   };
 
-  // The part of the panorama a closeup renders: {yaw, pitch, a, b}. Round the direction the frame faces, the crop
-  // runs from -a to a across and -b to b up and down, enough for the frame and its margin (margin is the
-  // share of the frame's size added on each side). Keep in step with crop_of in server.py.
+  // A closeup's view is {yaw, pitch, half}: the direction of the middle of the frame, and the tangent of the angle
+  // from there to the edge of the frame along its long side. It does not depend on the shape of any window: each
+  // window shows the frame with its long side that wide, and the short side as it comes. (Older games stored
+  // tx and ty, the tangents across and up, and the longer one does the same job.)
+  PNC.viewHalf = (v) => v.half ?? Math.max(v.tx, v.ty);
+
+  // The part of the panorama a closeup renders: {yaw, pitch, a, b}. It is square, as wide as the frame's long side
+  // would need in any window, plus the margin (a share of the frame's size added on each side), so that
+  // a window of any shape finds the picture it needs. Round the direction the frame faces, it runs from -a to a
+  // across and -b to b up and down. Keep in step with crop_of in server.py.
   PNC.cropOf = function (closeup) {
-    const v = closeup.view, k = 1 + 2 * closeup.margin;
-    return { yaw: v.yaw, pitch: v.pitch, a: Math.atan(v.tx * k), b: Math.atan(v.ty * k) };
+    const v = closeup.view, reach = Math.atan(PNC.viewHalf(v) * (1 + 2 * closeup.margin));
+    return { yaw: v.yaw, pitch: v.pitch, a: reach, b: reach };
   };
 
   // The middle of a zone, as a direction

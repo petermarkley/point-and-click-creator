@@ -81,9 +81,10 @@
       const to = cu && !held && cu.settleAt();
       if (!to) return;
       const from = { lon: cu.lon, lat: cu.lat, fov: cu.fov }, began = performance.now();
-      const step = (now) => {
+      const step = () => {
         if (!cu) return;
-        const t = Math.min(1, (now - began) / 320), k = 1 - Math.pow(1 - t, 3);
+        // not the frame's own timestamp: that can be from before began, and then the view would first move the wrong way
+        const t = PNC.clamp((performance.now() - began) / 320, 0, 1), k = 1 - Math.pow(1 - t, 3);
         cu.lon = from.lon + (to.lon - from.lon) * k;
         cu.lat = from.lat + (to.lat - from.lat) * k;
         cu.fov = Math.exp(Math.log(from.fov) + (Math.log(to.fov) - Math.log(from.fov)) * k);

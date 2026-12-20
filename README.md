@@ -75,11 +75,15 @@ view, tick **Make closeup** in the node panel.
 
 - **Parent:** the node it backs out to. Its own position is separate: put it nearer the subject than the parent.
 - **Set view:** look at the subject, zoom and pan until it fills the window as you want the player to see it,
-  then click **Set view**. The amber outline is that frame and the dashed one is the margin round it.
-  The view can face any way, including straight up or down.
-- **Margin:** how much more than the frame the player can look at, as a share of its size on each side.
+  then click **Set view**. It keeps the direction you are facing and how wide the long side of the window is,
+  not its shape. The amber outline is the frame as a window shaped like yours shows it, the dashed one is the outer edge of
+  the margin, and the faint dotted square is what gets rendered: big enough for a window of any shape. The view can
+  face any way, including straight up or down.
+- **Margin:** how much more than the frame the player can look at, as a share of the frame's size on each side, along
+  each of its sides. In a wider or taller window than yours the outer edge on the short side is nearer, because the
+  frame is smaller there. Some of the render is then never reachable.
 - **Resolution:** how many times more pixels per degree than an ordinary node. Only the part of the
-  panorama the frame and margin cover is rendered, at that resolution. Frames wider than about 170° are refused.
+  panorama the frame and margin cover is rendered, as a square, at that resolution. Frames wider than about 170° are refused.
 - **Getting in:** give the parent a zone that goes to the closeup, as for any node. The Connect tool makes just that
   one zone, with no way back, since the closeup has its own. A closeup can also have zones to other nodes, and other nodes can have
   zones into it. If the closeup stands where the parent does, the automatic zone is the frame's shape.
@@ -88,9 +92,9 @@ view, tick **Make closeup** in the node panel.
   letting go in it eases the view back. Select **< Back** in the node view or its list to give it outcomes like any zone's:
   conditions, variable changes, text, sound. It always leads to the parent. If no outcome holds, Back is off
   and the edge is a wall. The player arrives in the parent facing the middle of the zone that led in.
-- **Windows:** the player sees the whole frame where the window's shape allows. A window much wider or taller than
-  the frame sees a little less, so that it never starts near the edge. Set the view in a window shaped like the one
-  the game will be played in.
+- **Windows:** the game does not depend on the shape of the player's window. Each window shows the frame with
+  its own long side as wide as the one you set, and its short side as it comes. What a window shows beyond that,
+  on a wide or tall one, is margin, so looking there pushes back like the margin does.
 - Going in and out is silent, unless an outcome or its connection has its own sound. Music carries on from the
   parent unless the closeup has its own. Everything else works as for any node, including visibility
   rules, which only count what the closeup can see.

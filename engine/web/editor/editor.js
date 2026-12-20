@@ -203,12 +203,24 @@
   const goesTo = (z) => [z.shape.toward, ...z.actions.map((a) => a.go)].filter(Boolean);
   const leads = (a, b) => a.zones.find((z) => goesTo(z).includes(b.id));
   const does = PNC.does;
-  // Closeup nodes: node.closeup = {parent, view: {yaw, pitch, tx, ty}, margin, scale, back}. view is the frame the
-  // player sees, as the direction of its middle and the tangents of its half-width and half-height. back is
+  // Closeup nodes: node.closeup = {parent, view: {yaw, pitch, half}, margin, scale, back}. view is the frame the
+  // player sees: the direction of its middle, and the tangent of the angle to its edge along its long side (see
+  // PNC.viewHalf). The other side is whatever the window's shape gives. back is
   // a zone without an outline: its outcomes happen when the player backs out, and always lead to the parent.
   const parentOf = (n) => (n.closeup ? nodeById(n.closeup.parent) : null);
   const withBack = (n) => (n.closeup ? [...n.zones, n.closeup.back] : n.zones);
   const BACK = "@back";
+  // Does a zone of the parent lead into the closeup? There must always be one: it is the only way in from the parent.
+  const enters = (parent, c) => !!parent && parent.zones.some((z) => z.actions.some((a) => a.go === c.id));
+  function addEntry(parent, c) {
+    if (!parent || enters(parent, c)) return false;
+    parent.zones.push({ id: newId("z"), shape: { toward: c.id }, actions: [{ when: [], set: [], go: c.id }] });
+    return true;
+  }
+  const NO_LAST = (a, b) => `${a.name} needs a zone that leads into ${b.name}, since that is the only way in from its parent. Add another first, or turn ${b.name} back into an ordinary node.`;
+  // Would taking these zones out of a node leave one of its closeups with no way in?
+  const lastEntry = (node, zones) => project.nodes.find((c) => c.closeup && c.closeup.parent === node.id
+    && node.zones.some((z) => z.actions.some((a) => a.go === c.id)) && !node.zones.some((z) => !zones.includes(z) && z.actions.some((a) => a.go === c.id)));
   // Is a a closeup of b, however many closeups deep?
   function within(a, b) {
     for (let k = a, i = 0; k && k.closeup && i < 50; k = parentOf(k), i++) if (k.closeup.parent === b.id) return true;
@@ -234,6 +246,8 @@
     });
   }
   function disconnect(a, b) {
+    const stuck = [[a, b], [b, a]].map(([p, c]) => c.closeup && c.closeup.parent === p.id ? lastEntry(p, p.zones.filter((z) => goesTo(z).includes(c.id))) : null).find(Boolean);
+    if (stuck) return toast(NO_LAST(nodeById(stuck.closeup.parent), stuck));
     commit(() => {
       a.zones = a.zones.filter((z) => !goesTo(z).includes(b.id));
       b.zones = b.zones.filter((z) => !goesTo(z).includes(a.id));
@@ -296,7 +310,8 @@
     refresh();
   }
   function removeZone(zone) {
-    const node = current();
+    const node = current(), c = lastEntry(node, [zone]);
+    if (c) return toast(NO_LAST(node, c));
     commit(() => { node.zones = node.zones.filter((z) => z !== zone); });
     selectedZone = corner = null;
     refresh();
@@ -488,6 +503,7 @@
       for (const n of project.nodes) if (!reached.has(n.id)) problem(`${n.name} can never be reached.`, { node: n.id });
       for (const n of project.nodes) {
         if (!reached.has(n.id)) continue;
+        if (n.closeup && parentOf(n) && !enters(parentOf(n), n)) problem(`${parentOf(n).name} has no zone leading into its closeup ${n.name}.`, { node: parentOf(n).id });
         if (n.closeup && !parentOf(n)) problem(`${n.name} is a closeup but has no parent to back out to.`, { node: n.id });
         else if (n.closeup && !n.closeup.back.actions.some((a) => happened.has(a))) problem(`${n.name}: Back can never be used.`, { node: n.id, zone: BACK });
         for (const z of zonesOf(n)) {
@@ -707,13 +723,16 @@
     const tangent = (x, y) => PNC.norm([0, 1, 2].map((i) => f[i] + x * r[i] + y * u[i]));
     const angles = (lon, lat) => [0, 1, 2].map((i) => Math.cos(lat) * (Math.cos(lon) * f[i] + Math.sin(lon) * r[i]) + Math.sin(lat) * u[i]);
     const along = (a, b, make) => Array.from({ length: STEPS }, (_, i) => make(a[0] + ((b[0] - a[0]) * i) / STEPS, a[1] + ((b[1] - a[1]) * i) / STEPS));
-    const { tx, ty } = c.view, A = Math.atan(tx * k), B = Math.atan(ty * k);
+    // the frame as a window shaped like this one would show it, and the square that is rendered
+    const half = PNC.viewHalf(c.view), shape = w / h, tx = half * Math.min(1, shape), ty = half * Math.min(1, 1 / shape), A = Math.atan(half * k), B = A;
+    const MA = Math.atan(tx * k), MB = Math.atan(ty * k); // the outer edge of the margin in a window shaped like this one
     const box = [...along([-tx, ty], [tx, ty], tangent), ...along([tx, ty], [tx, -ty], tangent), ...along([tx, -ty], [-tx, -ty], tangent), ...along([-tx, -ty], [-tx, ty], tangent)];
-    const edge = [...along([-A, B], [A, B], angles), ...along([A, B], [A, -B], angles), ...along([A, -B], [-A, -B], angles), ...along([-A, -B], [-A, B], angles)];
-    trail(PNC.projectPolygon(cam, edge, w, h), true, null, "rgba(255,255,255,.7)", [8, 6]);
+    const ring = (a, b) => [...along([-a, b], [a, b], angles), ...along([a, b], [a, -b], angles), ...along([a, -b], [-a, -b], angles), ...along([-a, -b], [-a, b], angles)];
+    trail(PNC.projectPolygon(cam, ring(A, B), w, h), true, null, "rgba(255,255,255,.3)", [2, 6]); // the square that is rendered
+    trail(PNC.projectPolygon(cam, ring(MA, MB), w, h), true, null, "rgba(255,255,255,.75)", [8, 6]); // the margin's outer edge
     trail(PNC.projectPolygon(cam, box, w, h), true, null, "#f2b632");
     const p = PNC.dirToScreen(cam, tangent(-tx, ty), w, h);
-    if (p) label("Frame the player sees", Math.max(6, Math.min(w - 150, p[0] + 4)), Math.max(38, Math.min(h - 8, p[1] - 6)), "#f2b632");
+    if (p) label("Frame: its long side is what is kept", Math.max(6, Math.min(w - 250, p[0] + 4)), Math.max(38, Math.min(h - 8, p[1] - 6)), "#f2b632");
     const [x, y, bw, bh] = backRect(h), on = selectedZone === BACK, off = !PNC.outcome(c.back, testValues());
     ink.fillStyle = on ? "rgba(242,182,50,.35)" : "rgba(11,13,15,.7)";
     ink.fillRect(x, y, bw, bh);
@@ -795,7 +814,7 @@
   // Look at a closeup the way the player starts out
   function lookAtFrame(n) {
     const v = n.closeup.view;
-    Object.assign(cam, { yaw: v.yaw, pitch: PNC.clamp(v.pitch, -89 * DEG, 89 * DEG), fov: PNC.clamp(2 * Math.atan(v.ty * (1 + 2 * n.closeup.margin) * 1.1), 20 * DEG, 95 * DEG) }); // wide enough to see the margin too
+    Object.assign(cam, { yaw: v.yaw, pitch: PNC.clamp(v.pitch, -89 * DEG, 89 * DEG), fov: PNC.clamp(2 * Math.atan((PNC.viewHalf(v) * (1 + 2 * n.closeup.margin) * 1.1) / Math.max(1, overlay.clientWidth / overlay.clientHeight)), 20 * DEG, 95 * DEG) }); // wide enough to see the margin too
   }
   function goTo(id) {
     const from = current(), to = nodeById(id);
@@ -1032,8 +1051,8 @@
   }
   // What the player sees of a closeup, as the tangents of half its width and height, for the editor's view
   function frameNow() {
-    const ty = Math.tan(cam.fov / 2), tx = (ty * overlay.clientWidth) / overlay.clientHeight, r = (v) => Math.round(v * 1e4) / 1e4;
-    return { yaw: cam.yaw, pitch: cam.pitch, tx: r(tx), ty: r(ty) };
+    const ty = Math.tan(cam.fov / 2), tx = (ty * overlay.clientWidth) / overlay.clientHeight;
+    return { yaw: cam.yaw, pitch: cam.pitch, half: Math.round(Math.max(tx, ty) * 1e4) / 1e4 };
   }
   function makeCloseup(n, on) {
     if (!on) {
@@ -1049,16 +1068,25 @@
     if (!options.length) { toast("A closeup needs another node to back out to."); return refresh(); }
     const parent = options[0];
     commit(() => {
-      n.closeup = { parent: parent.id, view: view === "node" ? frameNow() : { yaw: 0, pitch: 0, tx: 0.6, ty: 0.35 }, margin: 0.15, scale: 2,
+      n.closeup = { parent: parent.id, view: view === "node" ? frameNow() : { yaw: 0, pitch: 0, half: 0.6 }, margin: 0.15, scale: 2,
         back: { id: BACK, actions: [{ when: [], set: [], go: parent.id }] } };
       n.zones = n.zones.filter((z) => !(z.shape.toward === parent.id && z.actions.every((a) => !a.go || a.go === parent.id))); // Back does that
+      addEntry(parent, n);
     });
   }
   function setParent(n, id) {
-    commit(() => { n.closeup.parent = id; for (const a of n.closeup.back.actions) a.go = id; });
+    commit(() => {
+      const old = parentOf(n);
+      n.closeup.parent = id;
+      for (const a of n.closeup.back.actions) a.go = id;
+      // the old parent's plain automatic zone in goes, and the new parent gets one
+      if (old) old.zones = old.zones.filter((z) => !(z.shape.toward === n.id && z.actions.length === 1 && z.actions[0].go === n.id
+        && !z.actions[0].when.length && !z.actions[0].set.length && !z.actions[0].text && z.actions[0].sound === undefined && z.actions[0].cursor === undefined));
+      addEntry(nodeById(id), n);
+    });
   }
   // The angle from the middle to the far edge of the margin, for telling whether the player's view fits
-  const frameReach = (c) => Math.max(Math.atan(c.view.tx * (1 + 2 * c.margin)), Math.atan(c.view.ty * (1 + 2 * c.margin))) / DEG;
+  const frameReach = (c) => Math.atan(PNC.viewHalf(c.view) * (1 + 2 * c.margin)) / DEG;
   function closeupFields(n) {
     const c = n.closeup, out = [];
     const options = project.nodes.filter((k) => k !== n && !within(k, n));
@@ -1068,7 +1096,7 @@
     out.push(field("Backs out to", s),
       numberField("Margin (%)", 100 * c.margin, (v) => { c.margin = v / 100; }, { min: 5, max: 40, scrub: 0.5 }),
       numberField("Resolution", c.scale, (v) => { c.scale = v; }, { min: 0.25, max: 8, scrub: 0.05 }),
-      el("p", { textContent: "Resolution is how many times more pixels per degree than an ordinary node has." }),
+      el("p", { textContent: "Resolution is how many times more pixels per degree than an ordinary node has. The view keeps the direction you set and how wide its long side is, so any shape of window works. The picture is rendered square." }),
       el("div", { className: "buttons" },
         view === "node" ? button("Set view", () => commit(() => { c.view = frameNow(); }), { title: "Use what the window shows now as the frame the player sees" })
           : el("p", { textContent: "Look from the node to set its view." }),
@@ -2158,6 +2186,16 @@
     pano = new PNC.Pano(gl);
     glCanvas.addEventListener("webglcontextlost", () => toast("The graphics driver reset. Reload this page; your project is saved."));
     project = migrate(await api("project"));
+    // a closeup made before its parent was given a way in
+    for (const n of project.nodes) if (n.closeup && n.closeup.view.half === undefined) { // before views were independent of the window's shape
+      const v = n.closeup.view;
+      n.closeup.view = { yaw: v.yaw, pitch: v.pitch, half: Math.max(v.tx, v.ty) };
+      dirty = true;
+    }
+    const mended = project.nodes.filter((n) => n.closeup && addEntry(parentOf(n), n));
+    if (mended.length) dirty = true;
+    if (dirty) saveTimer = setTimeout(guard(flush), 400);
+    if (mended.length) { toast(`Added a zone into ${mended.map((n) => n.name).join(", ")} from ${mended.length > 1 ? "their parents" : parentOf(mended[0]).name}.`); }
     document.title = project.title + " | Point-and-click creator";
     await loadStatus();
     // look for edits to the .blend when coming back from Blender

@@ -628,14 +628,16 @@ def focus_of(project, node):
 def crop_of(node, width):
     """The part of the panorama a closeup node renders, or None for an ordinary node. width is the width of a
     whole panorama at this quality. The crop is centred on the frame's middle and tilted to face it, so that it
-    is [-a, a] across and [-b, b] up and down: a and b are the half-angles round the middle that reach the
-    frame plus its margin. Keep in step with PNC.cropOf."""
+    is [-a, a] across and [-b, b] up and down. It is a square, reaching as far as the frame's long side plus its
+    margin, so that a window of any shape finds the picture it needs. Keep in step with PNC.cropOf."""
     c = node.get("closeup")
     if not c:
         return None
     try:
         v, k = c["view"], 1 + 2 * float(c["margin"])
-        yaw, pitch, a, b = float(v["yaw"]), float(v["pitch"]), math.atan(float(v["tx"]) * k), math.atan(float(v["ty"]) * k)
+        half = float(v["half"]) if "half" in v else max(float(v["tx"]), float(v["ty"]))
+        yaw, pitch, a = float(v["yaw"]), float(v["pitch"]), math.atan(half * k)
+        b = a  # a square: see PNC.cropOf
         ppd = width / 360 * float(c["scale"])
     except (KeyError, TypeError, ValueError):
         raise UserError("The closeup %s has no usable view. Set its view first." % node.get("name", ""))

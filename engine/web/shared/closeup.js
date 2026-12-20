@@ -4,7 +4,11 @@
 // view, and the picture is drawn from there. In that frame straight up is never near, even when the closeup faces
 // straight up or down in the world, so looking about feels the same everywhere.
 //
-// The view that shows the frame is the rest view. The player can look past it into the margin, with the margin
+// The frame is the same width along the long side of any window, so a window's shape does not change what is
+// in the game: the other side shows what its shape gives. The margin is a share of the frame's own size on each
+// side, on each axis, so its outer edge sits wherever that puts it for this window. The crop is a square, so there
+// is always picture where a window of any shape could look, and some of it is never reachable. The view that
+// shows the frame is the rest view. The player can look past it into the margin, with the margin
 // pushing back harder the nearer its outer edge: the share of each movement that gets through drops from all of it
 // to a quarter. Reaching the edge backs out. Let go in the margin and the view eases back to the nearest view that
 // is not in it.
@@ -15,37 +19,36 @@
   const LEAST = 0.25; // the share of a movement that gets through at the edge of the margin
 
   PNC.Closeup = class {
-    // closeup: a node's {view: {yaw, pitch, tx, ty}, margin}
+    // closeup: a node's {view: {yaw, pitch, half}, margin}
     constructor(closeup) {
       const crop = PNC.cropOf(closeup);
       this.A = crop.a;
       this.B = crop.b;
       this.frame = PNC.basis(crop.yaw, crop.pitch);
-      this.a0 = Math.atan(closeup.view.tx);
-      this.b0 = Math.atan(closeup.view.ty);
-      this.tx = closeup.view.tx;
-      this.ty = closeup.view.ty;
+      this.half = PNC.viewHalf(closeup.view);
+      this.grow = 1 + 2 * closeup.margin; // how much bigger than the frame the outer edge is, across and up and down
       this.aspect = 0;
       this.lon = this.lat = 0;
       this.fov = 0;
     }
 
-    // Work out the rest view for a window of this shape. It shows the whole frame, but no nearer the outer edge
-    // than half the margin, so a window much wider or taller than the frame sees a little less of it.
+    // Work out the rest view for a window of this shape: the frame, with its long side as wide as the window's.
+    // Whatever the window shows beyond the frame's shape on its short side is margin, and so pushes back.
     fit(aspect) {
-      const half = (lim, edge) => lim + (edge - lim) / 2;
-      const fits = Math.max(this.ty, this.tx / aspect);
-      const room = Math.min(Math.tan(half(this.a0, this.A)) / aspect, Math.tan(half(this.b0, this.B)));
-      const t = Math.min(fits, room);
+      const t = this.half / Math.max(aspect, 1); // tangent of half the field of view, which is the vertical one
       this.aspect = aspect;
       this.restFov = 2 * Math.atan(t);
       this.minFov = Math.max(8 * DEG, 0.3 * this.restFov);
-      this.maxFov = Math.min(150 * DEG, 2 * Math.atan(Math.min(Math.tan(this.A) / aspect, Math.tan(this.B))) * 1.5);
-      // how far a rest view reaches, and so how wide the margin is that pushes back
+      // how far a rest view reaches, and so how far the frame's edge is from the middle
       this.reachLon = Math.atan(t * aspect);
       this.reachLat = Math.atan(t);
-      this.cushionLon = this.A - this.reachLon;
-      this.cushionLat = this.B - this.reachLat;
+      // the outer edge of the margin: the frame grown by the margin on each axis. It is what the player can
+      // reach, and it is inside the square that was rendered.
+      this.limitLon = Math.atan(t * aspect * this.grow);
+      this.limitLat = Math.atan(t * this.grow);
+      this.cushionLon = this.limitLon - this.reachLon;
+      this.cushionLat = this.limitLat - this.reachLat;
+      this.maxFov = Math.min(150 * DEG, 2 * Math.atan(Math.min(Math.tan(this.limitLon) / aspect, Math.tan(this.limitLat))) * 1.5);
     }
     rest() { this.lon = this.lat = 0; this.fov = this.restFov; }
 
@@ -73,7 +76,7 @@
     // How much room is left to the outer edge, across and up and down. At 0 or less the edge is reached.
     room(lon = this.lon, lat = this.lat, fov = this.fov) {
       const [across, up] = this.reach(lon, lat, fov);
-      return [this.A - across, this.B - up];
+      return [this.limitLon - across, this.limitLat - up];
     }
     // Is a view inside the rest view's reach, so that nothing pushes back?
     free(lon, lat, fov) {
