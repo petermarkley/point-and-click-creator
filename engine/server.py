@@ -26,7 +26,7 @@ ENGINE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(ENGINE)
 EXAMPLE = "example_game"  # listed after the author's own games, which are named game-001-title
 WEB = os.path.join(ENGINE, "web")
-HELPER_VERSION = 4  # bump when the editor needs something new from this file, and change it in editor.js too
+HELPER_VERSION = 5  # bump when the editor needs something new from this file, and change it in editor.js too
 RENDER_VERSION = 3  # bump when render_job.py changes what an image looks like
 EXPORT_VERSION = 3
 QUALITIES = ("draft", "final")
@@ -395,13 +395,22 @@ class Game:
 
     # ---- what is up to date ----
     def blend_path(self, project):
-        path = inside(self.dir, project["blend"])
-        if not project["blend"] or not os.path.isfile(path):
-            raise UserError("The Blender scene file was not found. Choose one in the project settings.")
+        """The scene used for panorama rendering."""
+        name = project.get("blend")
+        path = inside(self.dir, name) if isinstance(name, str) else ""
+        if not name or not os.path.isfile(path):
+            raise UserError("The rendering scene file was not found. Choose one in the project settings.")
         return path
 
-    def blend_hash(self, project):
-        path = self.blend_path(project)
+    def preview_blend_path(self, project):
+        """The scene used to make the editor's interactive preview; defaults to the render scene."""
+        name = project.get("previewBlend") or project.get("blend")
+        path = inside(self.dir, name) if isinstance(name, str) else ""
+        if not name or not os.path.isfile(path):
+            raise UserError("The preview scene file was not found. Choose one in the project settings.")
+        return path
+
+    def file_hash(self, path):
         st = os.stat(path)
         stamp = (path, st.st_mtime_ns, st.st_size)
         if stamp not in self.hashes:
@@ -412,8 +421,14 @@ class Game:
             self.hashes[stamp] = h.hexdigest()
         return self.hashes[stamp]
 
+    def blend_hash(self, project):
+        return self.file_hash(self.blend_path(project))
+
+    def preview_blend_hash(self, project):
+        return self.file_hash(self.preview_blend_path(project))
+
     def scene_name(self, project):
-        return "scene-%s-%d.bin" % (self.blend_hash(project)[:12], EXPORT_VERSION)
+        return "scene-%s-%d.bin" % (self.preview_blend_hash(project)[:12], EXPORT_VERSION)
 
     def render_key(self, project, node, quality, view):
         q = project["quality"][quality]
@@ -506,11 +521,11 @@ class Game:
             return {"removed": len(unused), "bytes": sum(unused.values())}
 
     # ---- Blender jobs, one at a time ----
-    def start_job(self, kind, project, script, arg):
+    def start_job(self, kind, project, script, arg, scene=None):
         with self.lock:
             if self.job["state"] == "running":
                 raise UserError("Blender is already busy. Wait for it to finish or cancel it.", 409)
-            cmd = [self.blender, "--factory-startup", "--disable-autoexec", "-b", self.blend_path(project),
+            cmd = [self.blender, "--factory-startup", "--disable-autoexec", "-b", scene or self.blend_path(project),
                    "--python-exit-code", "1", "-P", os.path.join(ENGINE, "blender", script), "--", arg]
             if os.name != "nt":
                 cmd = ["nice", "-n", "10"] + cmd  # keep the editor responsive
@@ -552,7 +567,8 @@ class Game:
 
     def export(self):
         project = self.load()
-        return self.start_job("export", project, "export_scene.py", os.path.join(self.cache, self.scene_name(project)))
+        return self.start_job("export", project, "export_scene.py", os.path.join(self.cache, self.scene_name(project)),
+                              scene=self.preview_blend_path(project))
 
     def render(self, quality, ids):
         if quality not in QUALITIES:

@@ -33,8 +33,11 @@ If Blender is not in `/Applications`, set the `BLENDER` environment variable to 
    - **To change the scene**, edit that `.blend` in Blender and save it. Back in the editor, click
      **Update preview** in the project panel (shown when no node is selected).
    - **To use a scene you already have**, save a copy anywhere in the game's folder (pack its textures
-     first with **File > External Data > Pack Resources**). Back in the editor, choose it as the
-     **Scene file** in the project panel, then click **Update preview**.
+     first with **File > External Data > Pack Resources**). Choose it as the **Rendering scene file**
+     in the project panel, then click **Update preview**. By default, this file is also used for the
+     editor preview. You can choose a separate **Preview scene file** there, for example a lighter
+     version with complex objects hidden or replaced; this does not affect panorama renders. Keep the two scenes
+     aligned, and preserve object and collection names used by visibility rules.
 2. **Add node**, then click the map. The node stands on the surface you see. Lower
    **Cut away above** to see and place nodes indoors or underground.
 3. **Connect**, then click two nodes. Each gets a click zone leading to the other.

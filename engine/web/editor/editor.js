@@ -1433,7 +1433,7 @@
   const assetInfo = (name) => (status.assets || []).find((k) => k.name === name) || null;
   const assetLabel = (name) => (assetInfo(name) || {}).title || name;
   const OLD_HELPER = "The helper is from an older version. Close its Terminal window and start it again.";
-  const oldHelper = () => !(status.helper >= 4); // HELPER_VERSION in server.py
+  const oldHelper = () => !(status.helper >= 5); // HELPER_VERSION in server.py
   function assetUrl(name) {
     const info = assetInfo(name);
     return info && `/assets/${name.split("/").map(encodeURIComponent).join("/")}?v=${info.time}-${info.bytes}`;
@@ -1790,13 +1790,23 @@
       el("input", { id: "credits-statement", value: project.creditsStatement || "",
         placeholder: `Copyright © ${new Date().getFullYear()} Your Name`, title: "The first line of the credits on the start and score pages",
         onchange: (e) => commit(() => setOptional(project, "creditsStatement", e.target.value.trim() || undefined), true) }),
-      field("Scene file", (() => {
+      field("Rendering scene file", (() => {
         const s = el("select", { onchange: () => commit(() => { project.blend = s.value; }) });
         if (!status.blends.includes(project.blend)) s.append(el("option", { value: project.blend, textContent: project.blend || "None" }));
         for (const b of status.blends) s.append(el("option", { value: b, textContent: b }));
         s.value = project.blend;
         return s;
       })()),
+      field("Preview scene file", (() => {
+        const current = project.previewBlend || "";
+        const s = el("select", { onchange: () => commit(() => setOptional(project, "previewBlend", s.value || undefined)) });
+        s.append(el("option", { value: "", textContent: "Same as rendering scene" }));
+        if (current && !status.blends.includes(current)) s.append(el("option", { value: current, textContent: current }));
+        for (const b of status.blends) s.append(el("option", { value: b, textContent: b }));
+        s.value = current;
+        return s;
+      })()),
+      el("p", { textContent: "The preview scene supplies the editor's map, surfaces and object picking. Keep its layout aligned with the rendering scene, and preserve names used by visibility rules. Panorama renders still use the rendering scene." }),
       numberField("Eye height", project.defaultEye, (v) => { project.defaultEye = v; }, { min: 0.01 }),
       status.problem && el("p", { className: "bad", textContent: status.problem }),
     ];
